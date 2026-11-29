@@ -317,7 +317,10 @@ namespace nokandro
                     });
 
                     // Text & Navigation
-                    var displayText = ShortenUrls(currentPost.Content);
+                    var displayText = NostrContentFormatter.FormatForWidget(
+                        currentPost.Content,
+                        currentPost.Kind,
+                        pub => PetnameStore.TryGet(context, pub));
                     remoteViews.SetTextViewText(Resource.Id.liveNoteText, displayText);
                     try
                     {
@@ -456,7 +459,6 @@ namespace nokandro
                     var autoStop = prefs.GetBoolean("pref_auto_stop", true);
                     var skipContentWarning = prefs.GetBoolean("pref_skip_cw", false);
                     var speakReaction = prefs.GetBoolean("pref_speak_reaction", true);
-                    var reactionText = prefs.GetString("pref_reaction_text", "[リアクション]") ?? "[リアクション]";
                     var speakPetname = prefs.GetBoolean("pref_speak_petname", false);
                     var truncateLen = prefs.GetInt("pref_truncate_len", 50);
                     var truncateEllipsis = prefs.GetString("pref_truncate_ellipsis", " ...");
@@ -473,7 +475,6 @@ namespace nokandro
                     startIntent.PutExtra("autoStop", autoStop);
                     startIntent.PutExtra("skipContentWarning", skipContentWarning);
                     startIntent.PutExtra("speakReaction", speakReaction);
-                    startIntent.PutExtra("reactionText", reactionText);
                     startIntent.PutExtra("speakPetname", speakPetname);
                     startIntent.PutExtra("truncateLen", truncateLen);
                     startIntent.PutExtra("truncateEllipsis", truncateEllipsis);
@@ -584,24 +585,6 @@ namespace nokandro
                 });
             }
             catch { }
-        }
-
-        internal static string ShortenUrls(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return string.Empty;
-            return Regex.Replace(text, @"https?://[^\s]+", match =>
-            {
-                var url = match.Value;
-                try
-                {
-                    var uri = new Uri(url);
-                    return $"[{uri.Host}]";
-                }
-                catch
-                {
-                    return "[link]";
-                }
-            });
         }
     }
 }

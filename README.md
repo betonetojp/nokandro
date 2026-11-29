@@ -54,7 +54,7 @@ Package name: `com.nokakoi.nokandro`
   - **Ellipsis**: String to append when text is truncated.
   - **Speak petname**: Reads the petname (nickname) of the user before the message.
   - **Skip content-warning**: Skips posts that have a content-warning tag.
-  - **Speak reactions / Reaction text**: Speaks incoming reactions (`kind: 7`) targeting your `npub` using the configured phrase (default: `[リアクション]`) followed by the reaction content (standard `+` / empty likes speak only the prefix; emojis or custom shortcodes speak e.g. `[リアクション] ⭐`). Incoming reactions are also displayed on the **Nostr Live Note widget** (`[リアクション] ★` or `[リアクション] ⭐`). When **Speak petname** is enabled, the reactor's petname is also spoken.
+  - **Speak reactions**: Speaks incoming reactions (`kind: 7`) targeting your `npub` as `[reaction]` followed by the reaction content (standard `+` / empty likes speak only `[reaction]`; emojis or custom shortcodes speak e.g. `[reaction] ⭐`). Incoming reactions are also displayed on the widgets (`[reaction] ★` or `[reaction] ⭐`). When **Speak petname** is enabled, the reactor's petname is also spoken.
   - **TTS language**: Filter available voices by language.
   - **Voice for followed users**: Select voice for followed users.
   - **Allow non-followed posts**: Toggle to also read posts from users you don't follow.
@@ -237,7 +237,7 @@ When installing an update directly from within nokandro for the first time, Andr
   - **Ellipsis**: テキスト省略時に末尾に追加される文字列。
   - **Speak petname**: メッセージの前にユーザーのペットネーム（ニックネーム）を読み上げます。
   - **Skip content-warning**: コンテンツ警告タグのある投稿をスキップします。
-  - **Speak reactions / Reaction text**: 自分宛てのリアクション（`kind: 7`）を受信した際に設定したテキスト（初期値: `[リアクション]`）に続けてリアクション内容を読み上げます（標準の `+` や空文字のときは `[リアクション]` のみ、絵文字や文字がある場合は `[リアクション] ⭐` のように読み上げ）。受信したリアクションは **Nostr Live Note ウィジェット**にも表示されます（`[リアクション] ★` または `[リアクション] ⭐`）。**Speak petname** が有効な場合はリアクションした相手のペットネームも読み上げます。
+  - **Speak reactions**: 自分宛てのリアクション（`kind: 7`）を受信した際に `[reaction]` に続けてリアクション内容を読み上げます（標準の `+` や空文字のときは `[reaction]` のみ、絵文字や文字がある場合は `[reaction] ⭐` のように読み上げ）。受信したリアクションはウィジェットにも表示されます（`[reaction] ★` または `[reaction] ⭐`）。**Speak petname** が有効な場合はリアクションした相手のペットネームも読み上げます。
   - **TTS language**: ボイス選択リストの言語フィルタ。
   - **Voice for followed users**: フォロー済みユーザー用の声。
   - **Allow non-followed posts**: フォローしていないユーザーの投稿も読み上げるかどうかの設定。

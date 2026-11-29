@@ -38,8 +38,6 @@ namespace nokandro
         const string PREF_AUTO_STOP = "pref_auto_stop";
         const string PREF_SKIP_CW = "pref_skip_cw";
         const string PREF_SPEAK_REACTION = "pref_speak_reaction";
-        const string PREF_REACTION_TEXT = "pref_reaction_text";
-        const string DEFAULT_REACTION_TEXT = "[リアクション]";
         const string PREF_OFF_TIMER_ENABLED = "pref_off_timer_enabled";
         const string PREF_OFF_TIMER_MINUTES = "pref_off_timer_minutes";
         const string PREF_OFF_TIMER_DISABLE_ON_END = "pref_off_timer_disable_on_end";
@@ -345,7 +343,6 @@ namespace nokandro
             var autoStopSwitch = FindViewById<Switch>(Resource.Id.autoStopSwitch);
             var skipContentWarningSwitch = FindViewById<Switch>(Resource.Id.skipContentWarningSwitch);
             var speakReactionSwitch = FindViewById<Switch>(Resource.Id.speakReactionSwitch);
-            var reactionTextEdit = FindViewById<EditText>(Resource.Id.reactionTextEdit);
             var testPostBtn = FindViewById<Button>(Resource.Id.testPostBtn);
             var grantBtn = FindViewById<Button>(Resource.Id.grantListenerBtn);
             var offTimerSwitch = FindViewById<Switch>(Resource.Id.offTimerSwitch);
@@ -751,7 +748,7 @@ namespace nokandro
                 };
             }
 
-            // save speakReaction and reactionText preferences
+            // save speakReaction preference
             if (speakReactionSwitch != null)
             {
                 try
@@ -765,7 +762,6 @@ namespace nokandro
                 {
                     try
                     {
-                        SetControlEnabled(reactionTextEdit, !NostrService.IsRunning && e.IsChecked);
                         var prefs = GetSharedPreferences(PREFS_NAME, FileCreationMode.Private);
                         var edit = prefs?.Edit();
                         if (edit != null)
@@ -775,40 +771,6 @@ namespace nokandro
                         }
                     }
                     catch { }
-                };
-            }
-
-            if (reactionTextEdit != null)
-            {
-                try
-                {
-                    var prefs = GetSharedPreferences(PREFS_NAME, FileCreationMode.Private);
-                    reactionTextEdit.Text = prefs?.GetString(PREF_REACTION_TEXT, DEFAULT_REACTION_TEXT) ?? DEFAULT_REACTION_TEXT;
-                }
-                catch { reactionTextEdit.Text = DEFAULT_REACTION_TEXT; }
-
-                reactionTextEdit.FocusChange += (s, e) =>
-                {
-                    if (!e.HasFocus)
-                    {
-                        try
-                        {
-                            var val = reactionTextEdit.Text?.Trim();
-                            if (string.IsNullOrEmpty(val))
-                            {
-                                val = DEFAULT_REACTION_TEXT;
-                                reactionTextEdit.Text = val;
-                            }
-                            var prefs = GetSharedPreferences(PREFS_NAME, FileCreationMode.Private);
-                            var edit = prefs?.Edit();
-                            if (edit != null)
-                            {
-                                edit.PutString(PREF_REACTION_TEXT, val);
-                                edit.Apply();
-                            }
-                        }
-                        catch { }
-                    }
                 };
             }
 
@@ -1588,7 +1550,6 @@ namespace nokandro
                 try { setControlEnabled(ttsSwitch, !NostrService.IsRunning); } catch { }
                 try { setControlEnabled(skipContentWarningSwitch, !NostrService.IsRunning); } catch { }
                 try { setControlEnabled(speakReactionSwitch, !NostrService.IsRunning); } catch { }
-                try { setControlEnabled(reactionTextEdit, !NostrService.IsRunning && (speakReactionSwitch?.Checked ?? true)); } catch { }
                 try { setControlEnabled(autoStopSwitch, !NostrService.IsRunning); } catch { }
                 try { setControlEnabled(offTimerSwitch, true); } catch { }
                 try { setControlEnabled(offTimerMinutesEdit, !NostrService.IsRunning && (offTimerSwitch?.Checked ?? false)); } catch { }
@@ -1657,9 +1618,6 @@ namespace nokandro
                 intent.PutExtra("enableTts", ttsSwitch?.Checked ?? true);
                 intent.PutExtra("skipContentWarning", skipContentWarningSwitch?.Checked ?? false);
                 intent.PutExtra("speakReaction", speakReactionSwitch?.Checked ?? true);
-                var rxText = reactionTextEdit?.Text?.Trim();
-                if (string.IsNullOrEmpty(rxText)) rxText = DEFAULT_REACTION_TEXT;
-                intent.PutExtra("reactionText", rxText);
                 intent.PutExtra("autoStop", autoStopSwitch?.Checked ?? true);
                 intent.PutExtra("truncateLen", truncateLen);
                 // include user-configured ellipsis for truncation
@@ -1713,7 +1671,6 @@ namespace nokandro
                     edit.PutInt(PREF_TRUNCATE_LEN, truncateLen);
                     edit.PutBoolean(PREF_ALLOW_OTHERS, allowOthers.Checked);
                     edit.PutBoolean(PREF_SPEAK_REACTION, speakReactionSwitch?.Checked ?? true);
-                    edit.PutString(PREF_REACTION_TEXT, rxText);
                     // persist speech rate as mapped value (0.50..1.50)
                     try { edit.PutFloat("pref_speech_rate", speechRate); } catch { }
                     // persist selected language
@@ -1761,7 +1718,6 @@ namespace nokandro
                 try { SetControlEnabled(ttsSwitch, false); } catch { }
                 try { SetControlEnabled(skipContentWarningSwitch, false); } catch { }
                 try { SetControlEnabled(speakReactionSwitch, false); } catch { }
-                try { SetControlEnabled(reactionTextEdit, false); } catch { }
                 try { SetControlEnabled(autoStopSwitch, false); } catch { }
                 try { SetControlEnabled(offTimerSwitch, true); } catch { }
                 try { SetControlEnabled(offTimerMinutesEdit, false); } catch { }
@@ -1803,7 +1759,6 @@ namespace nokandro
                             try { SetControlEnabled(ttsSwitch, false); } catch { }
                             try { SetControlEnabled(skipContentWarningSwitch, false); } catch { }
                             try { SetControlEnabled(speakReactionSwitch, false); } catch { }
-                            try { SetControlEnabled(reactionTextEdit, false); } catch { }
                             try { SetControlEnabled(autoStopSwitch, false); } catch { }
                             try { SetControlEnabled(offTimerSwitch, true); } catch { }
                             try { SetControlEnabled(offTimerMinutesEdit, false); } catch { }
@@ -1902,7 +1857,6 @@ namespace nokandro
                             try { SetControlEnabled(ttsSwitch, true); } catch { }
                             try { SetControlEnabled(skipContentWarningSwitch, true); } catch { }
                             try { SetControlEnabled(speakReactionSwitch, true); } catch { }
-                            try { SetControlEnabled(reactionTextEdit, speakReactionSwitch?.Checked ?? true); } catch { }
                             try { SetControlEnabled(autoStopSwitch, true); } catch { }
                             try { SetControlEnabled(offTimerSwitch, true); } catch { }
                             try { SetControlEnabled(offTimerMinutesEdit, offTimerSwitch?.Checked ?? false); } catch { }
@@ -2018,9 +1972,10 @@ namespace nokandro
                     }
 
                 var text2 = intent.GetStringExtra("content") ?? string.Empty;
+                var kind = intent.GetIntExtra("kind", 1);
                 var isFollowed = intent.GetBooleanExtra("isFollowed", false);
                 var pet = intent.GetStringExtra("petname");
-                var displayText = ShortenUrls(text2);
+                var displayText = ShortenUrls(text2, kind);
                 var prefix = isFollowed ? "* " : "- ";
                 RunOnUiThread(() =>
                 {
@@ -2094,7 +2049,6 @@ namespace nokandro
                 var ttsSwitch = FindViewById<Switch>(Resource.Id.ttsSwitch);
                 var skipContentWarningSwitch = FindViewById<Switch>(Resource.Id.skipContentWarningSwitch);
                 var speakReactionSwitch = FindViewById<Switch>(Resource.Id.speakReactionSwitch);
-                var reactionTextEdit = FindViewById<EditText>(Resource.Id.reactionTextEdit);
                 var voiceLang = FindViewById<Spinner>(Resource.Id.voiceLangSpinner);
                 var autoStopSwitch = FindViewById<Switch>(Resource.Id.autoStopSwitch);
                 var offTimerSwitch = FindViewById<Switch>(Resource.Id.offTimerSwitch);
@@ -2178,7 +2132,6 @@ namespace nokandro
                 try { SetControlEnabled(ttsSwitch, !running); } catch { }
                 try { SetControlEnabled(skipContentWarningSwitch, !running); } catch { }
                 try { SetControlEnabled(speakReactionSwitch, !running); } catch { }
-                try { SetControlEnabled(reactionTextEdit, !running && (speakReactionSwitch?.Checked ?? true)); } catch { }
                 try { SetControlEnabled(autoStopSwitch, !running); } catch { }
                 try
                 {
@@ -3873,54 +3826,9 @@ namespace nokandro
 
 
 
-        private string ShortenUrls(string input)
+        private string ShortenUrls(string input, int kind = 1)
         {
-            if (string.IsNullOrEmpty(input)) return input;
-            // Replace URLs with context-aware placeholders: image -> [picture], video -> [movie], else -> [URL]
-            var replaced = UrlPattern.Replace(input, new MatchEvaluator(match =>
-            {
-                var url = match.Value ?? string.Empty;
-                var checkUrl = url;
-                if (checkUrl.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) checkUrl = "http://" + checkUrl;
-
-                try
-                {
-                    if (Uri.TryCreate(checkUrl, UriKind.Absolute, out var uri))
-                    {
-                        var ext = Path.GetExtension(uri.LocalPath ?? string.Empty);
-                        if (!string.IsNullOrEmpty(ext))
-                        {
-                            ext = ext.ToLowerInvariant();
-                            var imageExts = evaluator;
-                            var videoExts = evaluatorArray;
-                            if (Array.IndexOf(imageExts, ext) >= 0) return "[picture]";
-                            if (Array.IndexOf(videoExts, ext) >= 0) return "[movie]";
-                        }
-                    }
-                }
-                catch { }
-
-                // Fallback: check common extensions inside the URL string
-                try
-                {
-                    if (CreateImageExtensionRegex().IsMatch(url)) return "[picture]";
-                    if (CreateVideoExtensionRegex().IsMatch(url)) return "[movie]";
-                }
-                catch { }
-
-                return "[URL]";
-            }));
-
-            // replace nostr npub/event/note references
-            try
-            {
-                replaced = NpubNprofilePattern.Replace(replaced, "[mention]");
-                replaced = NeventNotePattern.Replace(replaced, "[quote]");
-            }
-            catch { }
-
             int len = CONTENT_TRUNCATE_LENGTH;
-            // try to read current preference value from shared prefs
             try
             {
                 var prefs = GetSharedPreferences(PREFS_NAME, FileCreationMode.Private);
@@ -3928,7 +3836,6 @@ namespace nokandro
             }
             catch { }
 
-            // read ellipsis string (default " ...")
             string ellipsis = " ...";
             try
             {
@@ -3937,11 +3844,12 @@ namespace nokandro
             }
             catch { }
 
-            if (replaced.Length > len)
-            {
-                return string.Concat(replaced.AsSpan(0, len), ellipsis);
-            }
-            return replaced;
+            return NostrContentFormatter.FormatForAppDisplay(
+                input,
+                kind,
+                pub => PetnameStore.TryGet(this, pub),
+                len,
+                ellipsis);
         }
 
         private async Task PopulateVoicesAsync(Spinner langSpinner, Spinner followedSpinner, Spinner otherSpinner, bool refreshLanguages = true)
@@ -4568,22 +4476,6 @@ namespace nokandro
             public void OnFailure(Java.Lang.Exception e) => _action(e);
         }
 
-        private static readonly Regex UrlPattern = CreateUrlRegex();
-        private static readonly Regex NpubNprofilePattern = CreateNpubNprofileRegex();
-        private static readonly Regex NeventNotePattern = CreateNeventNoteRegex();
-        private static readonly string[] evaluator = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".heic", ".tiff", ".ico", ".apng"];
-        private static readonly string[] evaluatorArray = [".mp4", ".mov", ".webm", ".mkv", ".avi", ".flv", ".mpeg", ".mpg", ".3gp", ".ogg", ".ogv", ".m4v", ".ts", ".m2ts", ".wmv"];
-
-        [GeneratedRegex("(https?://\\S+|www\\.\\S+)", RegexOptions.IgnoreCase | RegexOptions.Compiled, "ja-JP")]
-        private static partial Regex CreateUrlRegex();
-        [GeneratedRegex("\\.(jpg|jpeg|png|gif|webp|bmp|svg|heic|tiff|ico|apng)(?:[?#]|$)", RegexOptions.IgnoreCase, "ja-JP")]
-        private static partial Regex CreateImageExtensionRegex();
-        [GeneratedRegex("\\.(mp4|mov|webm|mkv|avi|flv|mpeg|mpg|3gp|ogg|ogv|m4v|ts|m2ts|wmv)(?:[?#]|$)", RegexOptions.IgnoreCase, "ja-JP")]
-        private static partial Regex CreateVideoExtensionRegex();
-        [GeneratedRegex("\\bnostr:(?:npub1|nprofile1)\\S+", RegexOptions.IgnoreCase | RegexOptions.Compiled, "ja-JP")]
-        private static partial Regex CreateNpubNprofileRegex();
-        [GeneratedRegex("\\bnostr:(?:nevent1|note1)\\S+", RegexOptions.IgnoreCase | RegexOptions.Compiled, "ja-JP")]
-        private static partial Regex CreateNeventNoteRegex();
         [GeneratedRegex("npub1[0-9a-zA-Z]+", RegexOptions.IgnoreCase, "ja-JP")]
         private static partial Regex CreateNpubPlainRegex();
         [GeneratedRegex("^[0-9a-fA-F]{64}$")]

@@ -154,6 +154,53 @@ namespace nokandro
             return null;
         }
 
+        public static string? DecodeBech32Nprofile(string nprofile)
+        {
+            try
+            {
+                var (hrp, data) = Bech32Decode(nprofile);
+                if (hrp == "nprofile" && data != null)
+                {
+                    var tlv = ConvertBits(data, 5, 8, false);
+                    if (tlv == null) return null;
+                    int i = 0;
+                    while (i + 2 <= tlv.Length)
+                    {
+                        byte type = tlv[i];
+                        byte len = tlv[i + 1];
+                        i += 2;
+                        if (i + len > tlv.Length) break;
+                        if (type == 0 && len == 32)
+                        {
+                            return BitConverter.ToString(tlv, i, 32).Replace("-", "").ToLowerInvariant();
+                        }
+                        i += len;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static string? DecodePubkeyFromNostrEntity(string? entity)
+        {
+            if (string.IsNullOrWhiteSpace(entity)) return null;
+            var token = entity.Trim();
+            if (token.StartsWith("nostr:", StringComparison.OrdinalIgnoreCase))
+            {
+                token = token[6..];
+            }
+            if (token.StartsWith("npub1", StringComparison.OrdinalIgnoreCase))
+            {
+                return DecodeBech32Npub(token);
+            }
+            if (token.StartsWith("nprofile1", StringComparison.OrdinalIgnoreCase))
+            {
+                return DecodeBech32Nprofile(token);
+            }
+            return null;
+        }
+
         public static string? NormalizeHexPubkey(string hex)
         {
             if (string.IsNullOrEmpty(hex)) return null;

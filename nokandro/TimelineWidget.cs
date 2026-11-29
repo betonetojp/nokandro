@@ -472,7 +472,10 @@ namespace nokandro
             rv.SetTextViewText(Resource.Id.timelineItemTime, timeStr);
 
             // Body text
-            var displayText = LiveNoteWidget.ShortenUrls(item.Content);
+            var displayText = NostrContentFormatter.FormatForWidget(
+                item.Content,
+                item.Kind,
+                pub => PetnameStore.TryGet(context, pub));
             rv.SetTextViewText(Resource.Id.timelineItemText, displayText);
 
             try

@@ -60,7 +60,6 @@ namespace nokandro
         private bool _autoStop = true;
         private bool _skipContentWarning = false;
         private bool _speakReaction = true;
-        private string _reactionText = "[リアクション]";
         private readonly HashSet<string> _seenReactionIds = [];
         private BroadcastReceiver? _noisyReceiver;
 
@@ -131,6 +130,7 @@ namespace nokandro
             _followed = [];
             _petnames = [];
             _muted = [];
+            PetnameStore.EnsureInitialized(this);
 
             // default: read saved preference (default false for first run)
             try
@@ -340,12 +340,6 @@ namespace nokandro
                 try { _autoStop = intent.GetBooleanExtra("autoStop", true); } catch { }
                 try { _skipContentWarning = intent.GetBooleanExtra("skipContentWarning", false); } catch { }
                 try { _speakReaction = intent.GetBooleanExtra("speakReaction", true); } catch { }
-                try
-                {
-                    var rt = intent.GetStringExtra("reactionText");
-                    _reactionText = !string.IsNullOrWhiteSpace(rt) ? rt : "[リアクション]";
-                }
-                catch { }
                 try { _offTimerMinutes = intent.GetIntExtra("offTimerMinutes", 0); } catch { }
                 try { _offTimerDisableOnEnd = intent.GetBooleanExtra("offTimerDisableOnEnd", false); } catch { }
 
@@ -561,21 +555,13 @@ namespace nokandro
             var authorFilter = (_npub ?? string.Empty).Trim();
             try
             {
-                var m = PlainNpubRegex.Match(authorFilter);
-                if (!m.Success)
+                var decodedEntity = NostrKeyDecoder.DecodePubkeyFromNostrEntity(authorFilter);
+                if (!string.IsNullOrEmpty(decodedEntity))
                 {
-                    var m2 = PlainNpubRegex.Match(authorFilter);
-                    if (m2.Success) m = m2;
-                    else
-                    {
-                        var m3 = NpubNprofileRegex().Match(authorFilter);
-                        if (m3.Success)
-                        {
-                            var inner = PlainNpubRegex.Match(m3.Value);
-                            if (inner.Success) m = inner;
-                        }
-                    }
+                    return decodedEntity;
                 }
+
+                var m = PlainNpubRegex.Match(authorFilter);
                 if (m.Success) authorFilter = m.Value;
 
                 if (authorFilter.StartsWith("npub", StringComparison.OrdinalIgnoreCase))
@@ -814,6 +800,7 @@ namespace nokandro
             {
                 if (eventObj.TryGetProperty("tags", out var tags2) && tags2.ValueKind == JsonValueKind.Array)
                 {
+                    var newPetnames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var tag in tags2.EnumerateArray())
                     {
                         try
@@ -842,25 +829,20 @@ namespace nokandro
                                         pet = tag[3].GetString();
                                     }
 
-                                    if (!string.IsNullOrEmpty(pet))
+                                    if (!string.IsNullOrWhiteSpace(pet))
                                     {
-                                        _petnames[hex] = pet!;
+                                        newPetnames[hex] = pet.Trim();
                                         AppLog.D(TAG, $"Stored petname for {hex}: {pet}");
-                                    }
-                                    else
-                                    {
-                                        // If no 4th element, ensure any previous mapping is removed so absence means no petname
-                                        // Use Remove directly and check its return value instead of ContainsKey + Remove
-                                        if (_petnames.Remove(hex))
-                                        {
-                                            AppLog.D(TAG, $"Removed petname for {hex} (no 4th tag element)");
-                                        }
                                     }
                                 }
                             }
                         }
                         catch { }
                     }
+                    _petnames = newPetnames;
+                    PetnameStore.ReplaceAll(this, newPetnames);
+                    LiveNoteWidget.UpdateAllWidgets(this);
+                    TimelineWidget.UpdateAllWidgets(this, notifyDataChanged: true);
                 }
             }
             catch { }
@@ -1077,8 +1059,7 @@ namespace nokandro
             var speechRate = _speechRate;
 
             // determine petname if known
-            string? petname = null;
-            try { if (_petnames != null && _petnames.TryGetValue(pubkey, out var pn)) petname = pn; } catch { }
+            var petname = ResolvePetname(pubkey);
             try { AppLog.D(TAG, $"Petname lookup for {pubkey}: {(petname ?? "(none)")}"); } catch { }
 
             // Broadcast latest content for UI
@@ -1086,6 +1067,7 @@ namespace nokandro
             {
                 var b = new Intent("nokandro.ACTION_LAST_CONTENT");
                 b.PutExtra("content", content);
+                b.PutExtra("kind", 1);
                 b.PutExtra("isFollowed", isFollowed);
                 if (!string.IsNullOrEmpty(petname)) b.PutExtra("petname", petname);
                 LocalBroadcast.SendBroadcast(this, b);
@@ -1108,7 +1090,7 @@ namespace nokandro
 
             if (_enableTts)
             {
-                SpeakText(content, pitch, speechRate, isFollowed, petname);
+                SpeakText(content, pitch, speechRate, isFollowed, petname, kind: 1);
             }
             else
             {
@@ -1170,29 +1152,25 @@ namespace nokandro
                 ? (contentEl.GetString() ?? string.Empty).Trim()
                 : string.Empty;
 
-            var prefix = !string.IsNullOrWhiteSpace(_reactionText) ? _reactionText.Trim() : "[リアクション]";
-            var isPlusOrEmpty = string.IsNullOrEmpty(rawContent) || rawContent == "+";
-            var widgetContent = isPlusOrEmpty ? $"{prefix} ★" : $"{prefix} {rawContent}";
-
             var isFollowed = _followed.Contains(pubkey);
             var pitch = isFollowed ? 1.2f : 0.9f;
             var speechRate = _speechRate;
 
-            string? petname = null;
-            try { if (_petnames != null && _petnames.TryGetValue(pubkey, out var pn)) petname = pn; } catch { }
+            var petname = ResolvePetname(pubkey);
 
             // Broadcast latest content for UI
             try
             {
                 var b = new Intent("nokandro.ACTION_LAST_CONTENT");
-                b.PutExtra("content", widgetContent);
+                b.PutExtra("content", rawContent);
+                b.PutExtra("kind", 7);
                 b.PutExtra("isFollowed", isFollowed);
                 if (!string.IsNullOrEmpty(petname)) b.PutExtra("petname", petname);
                 LocalBroadcast.SendBroadcast(this, b);
             }
             catch (Exception ex) { AppLog.W(TAG, "LocalBroadcast failed: " + ex.Message); }
 
-            // Store for LiveNoteWidget
+            // Store raw reaction content for widgets (formatted at render time)
             try
             {
                 var createdAt = eventObj.TryGetProperty("created_at", out var createdEl) && createdEl.TryGetInt64(out var ca)
@@ -1200,7 +1178,7 @@ namespace nokandro
                     : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 if (!string.IsNullOrEmpty(eventId))
                 {
-                    LiveNoteStore.AddPost(this, eventId, pubkey, widgetContent, petname, createdAt, _relay, 7, isFollowed: isFollowed);
+                    LiveNoteStore.AddPost(this, eventId, pubkey, rawContent, petname, createdAt, _relay, 7, isFollowed: isFollowed);
                     LiveNoteWidget.UpdateAllWidgets(this);
                     TimelineWidget.UpdateAllWidgets(this, notifyDataChanged: true);
                 }
@@ -1209,21 +1187,28 @@ namespace nokandro
 
             if (_speakReaction && _enableTts)
             {
-                var textToSpeak = isPlusOrEmpty ? prefix : $"{prefix} {rawContent}";
-                SpeakText(textToSpeak, pitch, speechRate, isFollowed, petname);
+                SpeakText(rawContent, pitch, speechRate, isFollowed, petname, kind: 7);
             }
         }
 
-        private void SpeakText(string text, float pitch, float rate, bool isFollowed, string? petname)
+        private string? ResolvePetname(string pubkeyHex)
+        {
+            try
+            {
+                if (_petnames != null && _petnames.TryGetValue(pubkeyHex, out var pn) && !string.IsNullOrWhiteSpace(pn))
+                    return pn;
+            }
+            catch { }
+            return PetnameStore.TryGet(this, pubkeyHex);
+        }
+
+        private void SpeakText(string text, float pitch, float rate, bool isFollowed, string? petname, int kind = 1)
         {
             var tts = _tts;
             if (tts == null) { AppLog.W(TAG, "TTS is null"); return; }
 
-            // expand sexy gyouza (invisible Plane 14 tag characters) into speech text
-            text = ExpandSexyGyouzaForSpeech(text);
-
-            // replace URLs so they are not spoken verbatim
-            text = ReplaceUrlsForSpeech(text);
+            // Format reaction/content, expand sexy gyouza, replace URLs & nostr mentions/quotes, and truncate
+            text = NostrContentFormatter.FormatForSpeech(text, kind, ResolvePetname, _truncateLen, _truncateEllipsis);
 
             // prepend petname if preference enabled and petname provided
             try
@@ -1322,110 +1307,6 @@ namespace nokandro
                     AppLog.W(TAG, "Speak failed (old API): " + ex2.Message);
                 }
             }
-        }
-
-        private string ReplaceUrlsForSpeech(string input)
-        {
-            if (string.IsNullOrEmpty(input)) return input;
-            var rx = UrlRegex();
-            // Replace URLs with context-aware placeholders: image -> [picture], video -> [movie], else -> [URL]
-            var replaced = rx.Replace(input, new MatchEvaluator(match =>
-            {
-                var url = match.Value ?? string.Empty;
-                var checkUrl = url;
-                if (checkUrl.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) checkUrl = "http://" + checkUrl;
-
-                try
-                {
-                    if (Uri.TryCreate(checkUrl, UriKind.Absolute, out var uri))
-                    {
-                        var ext = Path.GetExtension(uri.LocalPath ?? string.Empty);
-                        if (!string.IsNullOrEmpty(ext))
-                        {
-                            ext = ext.ToLowerInvariant();
-                            var imageExts = evaluator;
-                            var videoExts = evaluatorArray;
-                            if (Array.IndexOf(imageExts, ext) >= 0) return "[picture]";
-                            if (Array.IndexOf(videoExts, ext) >= 0) return "[movie]";
-                        }
-                    }
-                }
-                catch { }
-
-                try
-                {
-                    if (ImageExtensionRegex.IsMatch(url)) return "[picture]";
-                    if (VideoExtensionRegex.IsMatch(url)) return "[movie]";
-                }
-                catch { }
-
-                return "[URL]";
-            }));
-
-            // also replace nostr npub/event/note references so TTS speaks placeholders matching UI
-            try
-            {
-                replaced = NpubNprofileRegex().Replace(replaced, "[mention]");
-                replaced = NeventNoteRegex().Replace(replaced, "[quote]");
-            }
-            catch { }
-
-            if (replaced.Length > _truncateLen && _truncateLen > 0)
-            {
-                return string.Concat(replaced.AsSpan(0, _truncateLen), _truncateEllipsis);
-            }
-            return replaced;
-        }
-
-        private static string ExpandSexyGyouzaForSpeech(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return text;
-            if (!text.Contains('\uDB40')) return text;
-
-            var sb = new System.Text.StringBuilder(text.Length + 32);
-            var tagBytes = new List<byte>();
-
-            for (int i = 0; i < text.Length; i++)
-            {
-                if (char.IsSurrogatePair(text, i))
-                {
-                    int cp = char.ConvertToUtf32(text, i);
-                    if (cp >= 0xE0100 && cp <= 0xE01EF)
-                    {
-                        tagBytes.Add((byte)(cp - 0xE00F0));
-                        i++; // skip low surrogate
-                        continue;
-                    }
-                }
-
-                if (tagBytes.Count > 0)
-                {
-                    FlushSexyGyouzaBytes(sb, tagBytes);
-                }
-
-                sb.Append(text[i]);
-            }
-
-            if (tagBytes.Count > 0)
-            {
-                FlushSexyGyouzaBytes(sb, tagBytes);
-            }
-
-            return sb.ToString();
-        }
-
-        private static void FlushSexyGyouzaBytes(System.Text.StringBuilder sb, List<byte> tagBytes)
-        {
-            try
-            {
-                var decoded = System.Text.Encoding.UTF8.GetString(tagBytes.ToArray());
-                if (!string.IsNullOrWhiteSpace(decoded))
-                {
-                    sb.Append(" ").Append(decoded.Trim()).Append(" ");
-                }
-            }
-            catch { }
-            tagBytes.Clear();
         }
 
 
@@ -1823,23 +1704,8 @@ namespace nokandro
         }
 
 
-        // Fallback compiled regexes for extensions used in speech replacement
-        private static readonly Regex ImageExtensionRegex = CreateImageExtensionRegex();
-        private static readonly Regex VideoExtensionRegex = CreateVideoExtensionRegex();
         private static readonly Regex PlainNpubRegex = CreatePlainNpubRegex();
-        private static readonly string[] evaluator = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".heic", ".tiff", ".ico", ".apng"];
-        private static readonly string[] evaluatorArray = [".mp4", ".mov", ".webm", ".mkv", ".avi", ".flv", ".mpeg", ".mpg", ".3gp", ".ogg", ".ogv", ".m4v", ".ts", ".m2ts", ".wmv"];
 
-        [GeneratedRegex("(https?://\\S+|www\\.\\S+)", RegexOptions.IgnoreCase | RegexOptions.Compiled, "ja-JP")]
-        private static partial Regex UrlRegex();
-        [GeneratedRegex("\\.(jpg|jpeg|png|gif|webp|bmp|svg|heic|tiff|ico|apng)(?:[?#]|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled, "ja-JP")]
-        private static partial Regex CreateImageExtensionRegex();
-        [GeneratedRegex("\\.(mp4|mov|webm|mkv|avi|flv|mpeg|mpg|3gp|ogg|ogv|m4v|ts|m2ts|wmv)(?:[?#]|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled, "ja-JP")]
-        private static partial Regex CreateVideoExtensionRegex();
-        [GeneratedRegex("\\bnostr:(?:npub1|nprofile1)\\S+", RegexOptions.IgnoreCase | RegexOptions.Compiled, "ja-JP")]
-        private static partial Regex NpubNprofileRegex();
-        [GeneratedRegex("\\bnostr:(?:nevent1|note1|naddr1)\\S+", RegexOptions.IgnoreCase | RegexOptions.Compiled, "ja-JP")]
-        private static partial Regex NeventNoteRegex();
         [GeneratedRegex("npub1[0-9a-zA-Z]+", RegexOptions.IgnoreCase | RegexOptions.Compiled, "ja-JP")]
         private static partial Regex CreatePlainNpubRegex();
 #pragma warning disable CA1416, CA1422
