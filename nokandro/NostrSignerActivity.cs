@@ -74,6 +74,7 @@ namespace nokandro
 
             if (!NostrSignerOperations.TryLoadPrivateKey(this, out _, out _))
             {
+                Nip55LogStore.AddLog(this, _callerPackage, _requestType, TryGetEventKind(_payload), "intent", "ERR: nsec not configured");
                 FinishWithFailure("nsec not configured", _requestId, _callbackUrl);
                 return;
             }
@@ -85,11 +86,12 @@ namespace nokandro
                 try
                 {
                     SignerApprovalNotifier.CancelNip55Notification(this, _callerPackage, _requestType);
-                    ExecuteAndDeliver();
+                    ExecuteAndDeliver(outcomeLabel: "OK");
                     return;
                 }
                 catch (Exception ex)
                 {
+                    Nip55LogStore.AddLog(this, _callerPackage, _requestType, kind, "intent", "ERR: " + ex.Message);
                     FinishWithFailure(ex.Message, _requestId, _callbackUrl);
                     return;
                 }
@@ -131,13 +133,17 @@ namespace nokandro
                             else
                                 Nip55PermissionStore.Grant(this, _callerPackage, _requestType, TryGetEventKind(_payload));
                         }
-                        ExecuteAndDeliver();
-                    } catch (Exception ex) { FinishWithFailure(ex.Message, _requestId, _callbackUrl); }
+                        ExecuteAndDeliver(outcomeLabel: "OK (approved)");
+                    } catch (Exception ex) {
+                        Nip55LogStore.AddLog(this, _callerPackage, _requestType, TryGetEventKind(_payload), "intent", "ERR: " + ex.Message);
+                        FinishWithFailure(ex.Message, _requestId, _callbackUrl);
+                    }
                 })
                 .SetNegativeButton("Deny", (s, e) => {
                     SignerApprovalNotifier.CancelNip55Notification(this, _callerPackage, _requestType);
                     if (remember.Checked)
                         Nip55PermissionStore.SetAlwaysRejected(this, _callerPackage, _requestType);
+                    Nip55LogStore.AddLog(this, _callerPackage, _requestType, TryGetEventKind(_payload), "intent", "DENIED");
                     DeliverRejection(_requestId, _callbackUrl);
                 })
                 .SetOnCancelListener(new DialogCancelListener(() =>
@@ -173,13 +179,14 @@ namespace nokandro
             }
         }
 
-        private void ExecuteAndDeliver()
+        private void ExecuteAndDeliver(string outcomeLabel = "OK")
         {
             if (!NostrSignerOperations.TryLoadPrivateKey(this, out var privKey, out var pubkeyHex) || privKey == null)
                 throw new InvalidOperationException("nsec not configured");
 
             NostrSignerOperations.ValidateCurrentUser(_currentUser, pubkeyHex);
 
+            var kind = _requestType == "sign_event" ? TryGetEventKind(_payload) : null;
             string result;
             string? signedEvent = null;
 
@@ -187,6 +194,7 @@ namespace nokandro
             {
                 case "get_public_key":
                     result = pubkeyHex;
+                    Nip55LogStore.AddLog(this, _callerPackage, _requestType, null, "intent", outcomeLabel);
                     DeliverResult(_requestId, result, _callbackUrl, null, PackageName, _returnType, _compressionType);
                     return;
                 case "sign_event":
@@ -212,6 +220,7 @@ namespace nokandro
                     throw new NotSupportedException($"Unsupported NIP-55 type: {_requestType}");
             }
 
+            Nip55LogStore.AddLog(this, _callerPackage, _requestType, kind, "intent", outcomeLabel);
             DeliverResult(_requestId, result, _callbackUrl, signedEvent, PackageName, _returnType, _compressionType);
         }
 

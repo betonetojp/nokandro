@@ -8,5 +8,6 @@ namespace nokandro
         public Func<string, Nip46Permissions?>? GetPermissions { get; init; }
         public Action<string, string?>? SavePermissions { get; init; }
         public Action<string, Nip46ClientMetadata>? SaveClientMetadata { get; init; }
+        public Func<string, int, string, CancellationToken, Task<(bool approved, string? reason)>>? ApproveSignEventAsync { get; init; }
     }
 }

@@ -9,6 +9,12 @@ namespace nokandro
     {
         private readonly HashSet<string> _methods = new(StringComparer.Ordinal);
         private readonly Dictionary<string, HashSet<int>> _signEventKinds = new(StringComparer.Ordinal);
+        private bool _signEventAllKinds;
+
+        public IReadOnlyCollection<string> Methods => _methods;
+        public bool SignEventAllKinds => _signEventAllKinds;
+        public IReadOnlyCollection<int>? SignEventKinds =>
+            _signEventAllKinds ? null : (_signEventKinds.TryGetValue("sign_event", out var kinds) ? kinds : null);
 
         public static Nip46Permissions? Parse(string? perms)
         {
@@ -20,14 +26,21 @@ namespace nokandro
                 var method = colon >= 0 ? part[..colon] : part;
                 if (string.IsNullOrEmpty(method)) continue;
                 result._methods.Add(method);
-                if (method == "sign_event" && colon >= 0 && int.TryParse(part[(colon + 1)..], out var kind))
+                if (method == "sign_event")
                 {
-                    if (!result._signEventKinds.TryGetValue("sign_event", out var kinds))
+                    if (colon >= 0 && int.TryParse(part[(colon + 1)..], out var kind))
                     {
-                        kinds = [];
-                        result._signEventKinds["sign_event"] = kinds;
+                        if (!result._signEventKinds.TryGetValue("sign_event", out var kinds))
+                        {
+                            kinds = [];
+                            result._signEventKinds["sign_event"] = kinds;
+                        }
+                        kinds.Add(kind);
                     }
-                    kinds.Add(kind);
+                    else if (colon < 0)
+                    {
+                        result._signEventAllKinds = true;
+                    }
                 }
             }
             return result._methods.Count > 0 ? result : null;
@@ -88,7 +101,7 @@ namespace nokandro
             if (!_methods.Contains(method))
                 throw new UnauthorizedAccessException($"permission denied: {method}");
 
-            if (method == "sign_event" && _signEventKinds.TryGetValue("sign_event", out var kinds) && kinds.Count > 0)
+            if (method == "sign_event" && !_signEventAllKinds && _signEventKinds.TryGetValue("sign_event", out var kinds) && kinds.Count > 0)
             {
                 if (paramsArr.ValueKind != JsonValueKind.Array || paramsArr.GetArrayLength() < 1)
                     throw new ArgumentException("Missing event parameter");
@@ -102,6 +115,110 @@ namespace nokandro
                     throw new UnauthorizedAccessException($"permission denied: sign_event:{kind}");
             }
         }
+
+        public static string FormatCompactSummary(string? permsStr)
+        {
+            var parsed = Parse(permsStr);
+            if (parsed == null)
+                return "Perms: Full access";
+
+            var tokens = new List<string>();
+            if (parsed._methods.Contains("sign_event"))
+            {
+                if (!parsed._signEventAllKinds && parsed._signEventKinds.TryGetValue("sign_event", out var kinds) && kinds.Count > 0)
+                {
+                    var sorted = kinds.OrderBy(k => k).ToList();
+                    var kindPreview = sorted.Count <= 4
+                        ? string.Join(",", sorted)
+                        : string.Join(",", sorted.Take(3)) + $"+{sorted.Count - 3}";
+                    tokens.Add($"sign_event({kindPreview})");
+                }
+                else
+                {
+                    tokens.Add("sign_event(all)");
+                }
+            }
+
+            foreach (var method in parsed._methods
+                .Where(m => m != "sign_event")
+                .OrderBy(GetMethodSortOrder)
+                .ThenBy(m => m, StringComparer.Ordinal))
+            {
+                tokens.Add(method);
+            }
+
+            if (tokens.Count == 0)
+                return "Perms: Full access";
+
+            if (tokens.Count <= 3)
+                return "Perms: " + string.Join(", ", tokens);
+
+            return $"Perms: {string.Join(", ", tokens.Take(2))}, +{tokens.Count - 2}";
+        }
+
+        public static List<string> FormatDetailedLines(string? permsStr)
+        {
+            var parsed = Parse(permsStr);
+            if (parsed == null)
+                return ["Full access (all NIP-46 methods and event kinds)"];
+
+            var lines = new List<string>();
+            if (parsed._methods.Contains("sign_event"))
+            {
+                if (!parsed._signEventAllKinds && parsed._signEventKinds.TryGetValue("sign_event", out var kinds) && kinds.Count > 0)
+                {
+                    foreach (var k in kinds.OrderBy(x => x))
+                    {
+                        var label = Nip46SensitiveKindGuard.GetKindLabel(k);
+                        var suffix = Nip46SensitiveKindGuard.IsSensitiveKind(k) ? " [sensitive]" : "";
+                        lines.Add(label != null
+                            ? $"Sign Event (kind {k}: {label}){suffix}"
+                            : $"Sign Event (kind {k}){suffix}");
+                    }
+                }
+                else
+                {
+                    lines.Add("Sign Event (all kinds)");
+                }
+            }
+
+            foreach (var method in parsed._methods
+                .Where(m => m != "sign_event")
+                .OrderBy(GetMethodSortOrder)
+                .ThenBy(m => m, StringComparer.Ordinal))
+            {
+                lines.Add(FormatMethodLabel(method));
+            }
+
+            return lines.Count > 0 ? lines : ["Full access (all NIP-46 methods and event kinds)"];
+        }
+
+        private static int GetMethodSortOrder(string method) => method switch
+        {
+            "get_public_key" => 1,
+            "sign_event" => 2,
+            "nip44_encrypt" => 3,
+            "nip44_decrypt" => 4,
+            "nip04_encrypt" => 5,
+            "nip04_decrypt" => 6,
+            "get_relays" => 7,
+            "switch_relays" => 8,
+            _ => 99
+        };
+
+        private static string FormatMethodLabel(string method) => method switch
+        {
+            "get_public_key" => "Get Public Key",
+            "nip04_encrypt" => "NIP-04 Encrypt",
+            "nip04_decrypt" => "NIP-04 Decrypt",
+            "nip44_encrypt" => "NIP-44 Encrypt",
+            "nip44_decrypt" => "NIP-44 Decrypt",
+            "get_relays" => "Get Relays",
+            "switch_relays" => "Switch Relays",
+            "ping" => "Ping",
+            "describe" => "Describe",
+            _ => method
+        };
     }
 
     /// <summary>

@@ -156,6 +156,75 @@ namespace nokandro
             UpdateClientRecord(Normalize(pubkey), null, perms);
         }
 
+        public HashSet<int> GetAlwaysAllowedSensitiveKinds(string pubkey)
+        {
+            var result = new HashSet<int>();
+            if (string.IsNullOrEmpty(pubkey)) return result;
+            var rec = GetRecord(Normalize(pubkey));
+            if (rec?.AlwaysAllowedSensitiveKinds == null) return result;
+            foreach (var k in rec.AlwaysAllowedSensitiveKinds)
+                result.Add(k);
+            return result;
+        }
+
+        public bool IsSensitiveKindAlwaysAllowed(string pubkey, int kind)
+        {
+            if (string.IsNullOrEmpty(pubkey)) return false;
+            var rec = GetRecord(Normalize(pubkey));
+            return rec?.AlwaysAllowedSensitiveKinds?.Contains(kind) == true;
+        }
+
+        public void SetSensitiveKindAlwaysAllowed(string pubkey, int kind, bool allowed)
+        {
+            if (string.IsNullOrEmpty(pubkey)) return;
+            pubkey = Normalize(pubkey);
+            lock (_clientsLock)
+            {
+                var data = LoadClientsRoot();
+                if (!data.Clients.TryGetValue(pubkey, out var rec))
+                {
+                    if (!allowed) return;
+                    rec = new ClientRecord
+                    {
+                        CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                    };
+                }
+
+                var set = rec.AlwaysAllowedSensitiveKinds != null
+                    ? new HashSet<int>(rec.AlwaysAllowedSensitiveKinds)
+                    : new HashSet<int>();
+                var changed = allowed ? set.Add(kind) : set.Remove(kind);
+                if (!changed) return;
+
+                rec.AlwaysAllowedSensitiveKinds = set.Count > 0 ? set.OrderBy(k => k).ToList() : null;
+                data.Clients[pubkey] = rec;
+                SaveClientsRoot(data);
+            }
+        }
+
+        public void SetAlwaysAllowedSensitiveKinds(string pubkey, IEnumerable<int> kinds)
+        {
+            if (string.IsNullOrEmpty(pubkey)) return;
+            pubkey = Normalize(pubkey);
+            var normalized = kinds.Distinct().OrderBy(k => k).ToList();
+            lock (_clientsLock)
+            {
+                var data = LoadClientsRoot();
+                if (!data.Clients.TryGetValue(pubkey, out var rec))
+                {
+                    if (normalized.Count == 0) return;
+                    rec = new ClientRecord
+                    {
+                        CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                    };
+                }
+
+                rec.AlwaysAllowedSensitiveKinds = normalized.Count > 0 ? normalized : null;
+                data.Clients[pubkey] = rec;
+                SaveClientsRoot(data);
+            }
+        }
+
         public (string? url, string? image) GetClientMetadata(string pubkey)
         {
             var rec = GetRecord(Normalize(pubkey));
@@ -245,10 +314,28 @@ namespace nokandro
             return rec?.RelaysSwitched == true;
         }
 
-        public void SetRelaysSwitched(string pubkey, bool switched)
+        public string[]? GetSwitchedRelays(string pubkey)
+        {
+            if (string.IsNullOrEmpty(pubkey)) return null;
+            var rec = GetRecord(Normalize(pubkey));
+            if (rec?.RelaysSwitched != true || rec.SwitchedRelays == null || rec.SwitchedRelays.Count == 0)
+                return null;
+            return rec.SwitchedRelays
+                .Where(r => !string.IsNullOrWhiteSpace(r))
+                .Select(r => r.Trim())
+                .ToArray();
+        }
+
+        public void SetRelaysSwitched(string pubkey, bool switched, IEnumerable<string>? switchedRelays = null)
         {
             if (string.IsNullOrEmpty(pubkey)) return;
             pubkey = Normalize(pubkey);
+            var normalizedRelays = switched && switchedRelays != null
+                ? NostrBunker.ParseRelayList(string.Join(",", switchedRelays)).ToList()
+                : null;
+            if (normalizedRelays != null && normalizedRelays.Count == 0)
+                normalizedRelays = null;
+
             lock (_clientsLock)
             {
                 var data = LoadClientsRoot();
@@ -260,8 +347,13 @@ namespace nokandro
                         CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
                     };
                 }
-                if (rec.RelaysSwitched == switched) return;
+
+                var relaysUnchanged = (rec.SwitchedRelays == null && normalizedRelays == null)
+                    || (rec.SwitchedRelays != null && normalizedRelays != null && SettingsRepository.AreRelayListsEqual(rec.SwitchedRelays, normalizedRelays));
+                if (rec.RelaysSwitched == switched && relaysUnchanged) return;
+
                 rec.RelaysSwitched = switched;
+                rec.SwitchedRelays = switched ? normalizedRelays : null;
                 data.Clients[pubkey] = rec;
                 SaveClientsRoot(data);
             }
@@ -419,6 +511,8 @@ namespace nokandro
             public long LastUsedAt { get; set; }
             public string? LastMethod { get; set; }
             public bool RelaysSwitched { get; set; }
+            public List<string>? SwitchedRelays { get; set; }
+            public List<int>? AlwaysAllowedSensitiveKinds { get; set; }
         }
     }
 }

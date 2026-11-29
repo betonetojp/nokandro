@@ -8,15 +8,27 @@ namespace nokandro
         private readonly byte[] _privKey;
         private readonly string _signerPubkeyHex;
         private readonly string[] _relays;
-        private readonly string[]? _preferredRelays;
+        private volatile string[]? _preferredRelays;
         private readonly HashSet<string> _connectedClients = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Nip46Permissions?> _clientPermissions = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Func<string, int, string, CancellationToken, Task<(bool approved, string? reason)>>? _approveSignEventAsync;
 
-        public Nip46Handler(byte[] privKey, string signerPubkeyHex, IEnumerable<string> relays, IEnumerable<string>? preferredRelays = null)
+        public Nip46Handler(
+            byte[] privKey,
+            string signerPubkeyHex,
+            IEnumerable<string> relays,
+            IEnumerable<string>? preferredRelays = null,
+            Func<string, int, string, CancellationToken, Task<(bool approved, string? reason)>>? approveSignEventAsync = null)
         {
             _privKey = privKey;
             _signerPubkeyHex = signerPubkeyHex;
             _relays = relays.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToArray();
+            _preferredRelays = preferredRelays?.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToArray();
+            _approveSignEventAsync = approveSignEventAsync;
+        }
+
+        public void UpdatePreferredRelays(IEnumerable<string>? preferredRelays)
+        {
             _preferredRelays = preferredRelays?.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToArray();
         }
 
@@ -69,7 +81,7 @@ namespace nokandro
                         ? handleConnect(senderPubkey, paramsArr)
                         : HandleConnect(senderPubkey, paramsArr),
                     "get_public_key" => _signerPubkeyHex,
-                    "sign_event" => HandleSignEvent(senderPubkey, paramsArr),
+                    "sign_event" => await HandleSignEventAsync(senderPubkey, paramsArr, ct),
                     "nip04_encrypt" => HandleNip04Encrypt(senderPubkey, paramsArr),
                     "nip04_decrypt" => HandleNip04Decrypt(senderPubkey, paramsArr),
                     "nip44_encrypt" => HandleNip44Encrypt(senderPubkey, paramsArr),
@@ -158,7 +170,7 @@ namespace nokandro
             return $"[{items}]";
         }
 
-        private string HandleSignEvent(string senderPubkey, JsonElement paramsArr)
+        private async Task<string> HandleSignEventAsync(string senderPubkey, JsonElement paramsArr, CancellationToken ct)
         {
             GetPermissions(senderPubkey)?.EnsureAllowed("sign_event", paramsArr);
             if (paramsArr.ValueKind != JsonValueKind.Array || paramsArr.GetArrayLength() < 1)
@@ -167,7 +179,31 @@ namespace nokandro
             var unsignedJson = eventParam.ValueKind == JsonValueKind.String
                 ? eventParam.GetString() ?? throw new ArgumentException("Empty event")
                 : eventParam.GetRawText();
+
+            if (_approveSignEventAsync != null)
+            {
+                var kind = ExtractEventKind(unsignedJson);
+                if (Nip46SensitiveKindGuard.IsSensitiveKind(kind))
+                {
+                    var (approved, reason) = await _approveSignEventAsync(senderPubkey, kind, unsignedJson, ct);
+                    if (!approved)
+                        throw new UnauthorizedAccessException(reason ?? $"user rejected: sign_event:{kind}");
+                }
+            }
+
             return Nip46Json.SignUnsignedEvent(unsignedJson, _signerPubkeyHex, _privKey);
+        }
+
+        private static int ExtractEventKind(string unsignedJson)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(unsignedJson);
+                if (doc.RootElement.TryGetProperty("kind", out var kEl) && kEl.TryGetInt32(out var k))
+                    return k;
+            }
+            catch { }
+            return 1;
         }
 
         private string HandleNip04Encrypt(string senderPubkey, JsonElement paramsArr)

@@ -43,6 +43,12 @@ namespace nokandro
             return 14000 + (Math.Abs(key.GetHashCode()) % 10000);
         }
 
+        private static int GetNip46ApprovalNotificationId(string requestId)
+        {
+            var key = requestId ?? "";
+            return 25000 + (Math.Abs(key.GetHashCode()) % 10000);
+        }
+
         public static void NotifyNostrConnectRequest(Context context, NostrConnectUri parsed)
         {
             try
@@ -156,6 +162,77 @@ namespace nokandro
             {
                 if (context.GetSystemService(Context.NotificationService) is NotificationManager nm)
                     nm.Cancel(GetNip55NotificationId(callerPackage, requestType));
+            }
+            catch { }
+        }
+
+        public static void NotifyNip46ApprovalRequest(Context context, Nip46ApprovalRequest request)
+        {
+            try
+            {
+                if (context.GetSystemService(Context.NotificationService) is not NotificationManager nm)
+                    return;
+
+                EnsureChannel(nm);
+
+                var notifId = GetNip46ApprovalNotificationId(request.RequestId);
+                var kindTitle = Nip46SensitiveKindGuard.FormatKindTitle(request.Kind);
+                var contentText = $"{request.ClientDisplayName} wants to sign {kindTitle} — tap to review";
+
+                var openIntent = new Intent(context, typeof(Nip46ApprovalActivity));
+                openIntent.PutExtra(Nip46ApprovalActivity.ExtraRequestId, request.RequestId);
+                openIntent.AddFlags(ActivityFlags.NewTask | ActivityFlags.SingleTop | ActivityFlags.ClearTop);
+
+                var piFlags = PendingIntentFlags.UpdateCurrent;
+                if (Build.VERSION.SdkInt >= BuildVersionCodes.S)
+                    piFlags |= PendingIntentFlags.Immutable;
+
+                var pending = PendingIntent.GetActivity(context, notifId, openIntent, piFlags);
+
+                var approveIntent = new Intent(context, typeof(Nip46ApprovalActionReceiver));
+                approveIntent.SetAction(Nip46ApprovalActionReceiver.ActionApproveOnce);
+                approveIntent.PutExtra(Nip46ApprovalActivity.ExtraRequestId, request.RequestId);
+                var approvePending = PendingIntent.GetBroadcast(context, notifId + 10000, approveIntent, piFlags);
+
+                var denyIntent = new Intent(context, typeof(Nip46ApprovalActionReceiver));
+                denyIntent.SetAction(Nip46ApprovalActionReceiver.ActionDeny);
+                denyIntent.PutExtra(Nip46ApprovalActivity.ExtraRequestId, request.RequestId);
+                var denyPending = PendingIntent.GetBroadcast(context, notifId + 20000, denyIntent, piFlags);
+
+#pragma warning disable CA1416, CA1422
+                var builder = Build.VERSION.SdkInt >= BuildVersionCodes.O
+                    ? new Notification.Builder(context, ChannelId)
+                    : new Notification.Builder(context).SetPriority((int)NotificationPriority.High);
+
+                builder.SetContentTitle("Sensitive NIP-46 sign request")
+                    .SetContentText(contentText)
+                    .SetStyle(new Notification.BigTextStyle().BigText($"{contentText}\n{request.PreviewSummary}"))
+                    .SetSmallIcon(Resource.Drawable.ic_stat_nokandro)
+                    .SetColor(new Android.Graphics.Color(Android.Graphics.Color.ParseColor("#FF4081")))
+                    .SetContentIntent(pending)
+                    .SetAutoCancel(false)
+                    .SetTimeoutAfter((long)Nip46SensitiveKindGuard.ApprovalTimeout.TotalMilliseconds);
+
+                try
+                {
+                    builder.AddAction(Android.Resource.Drawable.IcMenuSend, "Approve", approvePending);
+                    builder.AddAction(Android.Resource.Drawable.IcMenuCloseClearCancel, "Deny", denyPending);
+                }
+                catch { }
+
+                nm.Notify(notifId, builder.Build());
+#pragma warning restore CA1416, CA1422
+            }
+            catch { }
+        }
+
+        public static void CancelNip46ApprovalNotification(Context context, string? requestId)
+        {
+            if (string.IsNullOrEmpty(requestId)) return;
+            try
+            {
+                if (context.GetSystemService(Context.NotificationService) is NotificationManager nm)
+                    nm.Cancel(GetNip46ApprovalNotificationId(requestId));
             }
             catch { }
         }

@@ -12,9 +12,11 @@ namespace nokandro
         public const string PREF_NSEC = "pref_nsec";
         public const string PREF_BUNKER_ENABLED = "pref_bunker_enabled";
         public const string PREF_BUNKER_RELAY = "pref_bunker_relay";
+        public const string PREF_BUNKER_LAST_ACTIVE_RELAYS = "pref_bunker_last_active_relays";
         public const string PREF_BUNKER_SECRET = "pref_bunker_secret";
         public const string PREF_BUNKER_AUTOSTART_BOOT = "pref_bunker_autostart_boot";
         public const string PREF_BUNKER_BATTERY_PROMPT_SHOWN = "pref_bunker_battery_prompt_shown";
+        public const string PREF_NIP46_CONFIRM_SENSITIVE_KINDS = "pref_nip46_confirm_sensitive_kinds";
         public const string PREF_SKIP_CW = "pref_skip_cw";
         public const string PREF_SPEAK_REACTION = "pref_speak_reaction";
         public const string PREF_TRUNCATE_LEN = "pref_truncate_len";
@@ -59,7 +61,40 @@ namespace nokandro
             set => _prefs.Edit()?.PutString(PREF_BUNKER_RELAY, value).Apply();
         }
 
+        public string? LastActiveBunkerRelays
+        {
+            get => _prefs.GetString(PREF_BUNKER_LAST_ACTIVE_RELAYS, null);
+            set => _prefs.Edit()?.PutString(PREF_BUNKER_LAST_ACTIVE_RELAYS, value).Apply();
+        }
+
         public static string[] ParseRelayList(string? raw) => NostrBunker.ParseRelayList(raw);
+
+        public static bool HasRelayOverlap(IEnumerable<string> prevRelays, IEnumerable<string> nextRelays)
+        {
+            var prevSet = new HashSet<string>(
+                prevRelays.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim().TrimEnd('/')),
+                StringComparer.OrdinalIgnoreCase);
+            if (prevSet.Count == 0) return true;
+            foreach (var r in nextRelays)
+            {
+                if (!string.IsNullOrWhiteSpace(r) && prevSet.Contains(r.Trim().TrimEnd('/')))
+                    return true;
+            }
+            return false;
+        }
+
+        public static bool AreRelayListsEqual(IEnumerable<string> a, IEnumerable<string> b)
+        {
+            var listA = a.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim().TrimEnd('/')).ToArray();
+            var listB = b.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim().TrimEnd('/')).ToArray();
+            if (listA.Length != listB.Length) return false;
+            for (int i = 0; i < listA.Length; i++)
+            {
+                if (!string.Equals(listA[i], listB[i], StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            return true;
+        }
 
         public string[] GetBunkerRelaysList() => ParseRelayList(BunkerRelay);
 
@@ -87,6 +122,12 @@ namespace nokandro
         {
             get => _prefs.GetBoolean(PREF_BUNKER_BATTERY_PROMPT_SHOWN, false);
             set => _prefs.Edit()?.PutBoolean(PREF_BUNKER_BATTERY_PROMPT_SHOWN, value).Apply();
+        }
+
+        public bool Nip46ConfirmSensitiveKinds
+        {
+            get => _prefs.GetBoolean(PREF_NIP46_CONFIRM_SENSITIVE_KINDS, true);
+            set => _prefs.Edit()?.PutBoolean(PREF_NIP46_CONFIRM_SENSITIVE_KINDS, value).Apply();
         }
 
         public bool SkipContentWarning

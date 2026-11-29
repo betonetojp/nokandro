@@ -310,6 +310,38 @@ namespace nokandro
                         remoteViews.SetImageViewBitmap(Resource.Id.liveNoteAvatar, avatarBmp);
                     }
 
+                    // Avatar tap -> open author profile in nokakoi
+                    var normPubkey = !string.IsNullOrEmpty(currentPost.Pubkey)
+                        ? NostrKeyDecoder.NormalizeHexPubkey(currentPost.Pubkey)
+                        : null;
+                    if (!string.IsNullOrEmpty(normPubkey))
+                    {
+                        try
+                        {
+                            var npub = NostrKeyDecoder.EncodeHexToNpub(normPubkey);
+                            if (!string.IsNullOrEmpty(npub))
+                            {
+                                var profileUrl = $"https://nokakoi.com/app/{npub}";
+                                var profileIntent = new Intent(Intent.ActionView, Android.Net.Uri.Parse(profileUrl));
+                                profileIntent.SetFlags(ActivityFlags.NewTask);
+                                var piProfile = PendingIntent.GetActivity(context, 300 + widgetId, profileIntent, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
+                                remoteViews.SetOnClickPendingIntent(Resource.Id.liveNoteAvatar, piProfile);
+                            }
+                            else
+                            {
+                                remoteViews.SetOnClickPendingIntent(Resource.Id.liveNoteAvatar, piNoop);
+                            }
+                        }
+                        catch
+                        {
+                            remoteViews.SetOnClickPendingIntent(Resource.Id.liveNoteAvatar, piNoop);
+                        }
+                    }
+                    else
+                    {
+                        remoteViews.SetOnClickPendingIntent(Resource.Id.liveNoteAvatar, piNoop);
+                    }
+
                     // Trigger avatar download in background if not yet cached
                     LiveNoteAvatarHelper.TriggerAvatarDownloadIfNeeded(context, currentPost.Pubkey, relayUrl, () =>
                     {
@@ -414,6 +446,7 @@ namespace nokandro
                 {
                     // Placeholder state
                     remoteViews.SetImageViewResource(Resource.Id.liveNoteAvatar, Resource.Mipmap.ic_launcher);
+                    remoteViews.SetOnClickPendingIntent(Resource.Id.liveNoteAvatar, piNoop);
                     remoteViews.SetTextViewText(Resource.Id.liveNoteText, NostrService.IsRunning ? "Listening for posts on Nostr..." : "nokandro service is stopped");
                     try
                     {

@@ -104,7 +104,7 @@ nokandro の **Signer** 機能は、[NIP-46 (Nostr Connect)](https://github.com/
 
 ### 4. URI の共有
 
-**Copy bunker URI** ボタンで URI をクリップボードにコピーし、接続先のクライアントに貼り付けます。
+**Copy URI** ボタンで URI をクリップボードにコピーするか、**Show QR** ボタンで白背景付き QR コードを表示して接続先のクライアントで読み取ります。
 
 URI の形式:
 ```
@@ -168,7 +168,7 @@ nostrconnect カード内の **Switch relays** 欄で、接続完了後にクラ
 - **Bunker relay との分離**: Bunker リレー（ローカルリレー等も設定可）とは独立して管理されるため、Bunker 待受にローカルリレーを使っていても外部 Web アプリがブラウザの Mixed Content 制約（HTTPS からの ws 遮断）等で通信不能になる心配がありません。
 - **冗長化**: 複数指定しておくことで、いずれかのリレーがダウン・メンテナンス中であっても安全に通信が継続されます。
 - **Web クライアント（nokakoi / Streets / nostr-login 等）の永続化**: クライアントが接続完了後に `switch_relays` を呼び出すと、サイナーから提案されたリレーをセッションに永続化してリロード後の再接続にも使用します。高速でブロックされていない専用リレーを返すことで、リロード時にも確実にセッションが復元されます。
-- **旧リレーの自動切断と切替状態の永続化**: クライアントが `switch_relays` を呼び出した後、切り替え先リレー経由での通信を確認した時点（または 10 秒経過時点で切り替え先リレーが 1 本以上 OPEN の場合）で、初期 `nostrconnect://` URI に含まれていた旧リレー接続を自動的に切断します。切り替え完了状態（`RelaysSwitched`）は `BunkerClientStore` に保存されるため、アプリ再起動・セッション復元時は最初から Switch relays のみに接続して無駄な通信とバッテリー消費を抑えます。
+- **旧リレーの自動切断と切替状態の永続化**: クライアントが `switch_relays` を呼び出した後、切り替え先リレー経由での通信を確認した時点（または 10 秒経過時点で切り替え先リレーが 1 本以上 OPEN の場合）で、初期 `nostrconnect://` URI に含まれていた旧リレー接続を自動的に切断します。切り替え完了状態（`RelaysSwitched`）と実際に切り替えたリレー一覧（`SwitchedRelays`）は `BunkerClientStore` にクライアント単位で保存されるため、後からグローバルの Switch relays を変更しても既存の切替済みセッションは維持され、アプリ再起動時も切替済みリレーのみに接続します。
 
 ---
 
@@ -178,8 +178,11 @@ nostrconnect カード内の **Switch relays** 欄で、接続完了後にクラ
   - クライアントの接続メタデータや URL から、Favicon、PWA Manifest、HTML ヘッダー内の `apple-touch-icon` などを自動取得します。
   - GitHub Pages などのサブパス構成（例: `https://username.github.io/project/`）にも対応し、相対パスアイコンも正確にダウンロード・キャッシュされます。
   - アイコンが取得できない場合やオフライン時は、フォールバックアイコンが安全に表示されます。
-- **表示名のインライン編集**:
-  - クライアントカードの名称をタップすることで、ユーザーが識別しやすい任意の表示名（例: "Coracle on iPad" や "eHagaki" 等）に変更できます。
+- **クライアント詳細ダイアログ（表示名・権限・危険 kind 常時許可）**:
+  - 各クライアント行に権限サマリー（`Perms: Full access` や許可メソッド/kind 一覧、常時許可済みの危険 kind）を表示します。
+  - クライアント行をタップすると **Client details** ダイアログが開き、表示名の編集・付与された NIP-46 権限一覧の確認・`nostrconnect://` の切替済みリレー確認・危険 kind（`0`, `3`, `10000`, `10002`）ごとの常時許可 ON/OFF を行えます。
+- **危険 kind の確認ガード（デフォルト ON）**:
+  - Signer タブの **Confirm sensitive kinds** が ON のとき、プロフィール（`kind: 0`）・フォローリスト（`kind: 3`）・ミュートリスト（`kind: 10000`）・リレーリスト（`kind: 10002`）の `sign_event` を受信すると即座に署名せず、イベント内容要約付きのヘッドアップ通知（**Approve** / **Deny** アクション付き）および承認ダイアログ（`Always allow kind X for this client` チェック付き）でユーザー確認を行います（60 秒タイムアウト）。
 - **活動履歴トラッキングと優先度整列**:
   - 各クライアントカードに、直近の利用日時（`5m ago`、`2d ago` 等の相対時間表記。未活動の場合はペアリング日時 `Never active • Paired 3d ago`）と直近に実行されたメソッド（例: `sign_event (kind 1)`）が表示されます。
   - 1時間以内に活動があったクライアントは緑色アクセントで強調されます。
@@ -196,7 +199,8 @@ nokandro は、Android 端末上の他アプリから安全に署名を行うた
 
 - **`nostrsigner:` Intent & ContentProvider**:
   - 外部クライアントアプリからの署名呼び出し（`SIGN_EVENT`、`GET_PUBLIC_KEY`、`NIP04_DECRYPT`、`NIP44_DECRYPT` など）を受信し、呼び出し元アプリの上に**オーバーレイ確認ダイアログ**（Approve / Deny / Remember my choice）を表示するとともに、通知からもダイアログを再表示できるようにします。
-- **Signer タブの権限マネージャー**:
+- **Signer タブの権限マネージャー ＆ ログ履歴**:
+  - カード上部のステータスチップから、ContentProvider・`nostrsigner:` Intent 双方の直近 100 件の永続化済み NIP-55 署名ログ履歴（Copy / Clear 対応）を確認できます。
   - 「Remember my choice」で保存された許可・拒否設定を、呼び出し元アプリごとにカードでグループ化して一覧表示します。
   - 各アプリカードにはアプリアイコンとアプリ名、展開/折りたたみ可能なアコーディオンが備わっています。
   - 各項目には要求の種類、わかりやすいイベント種別注釈（`Note (kind 1)`, `Reaction (kind 7)` 等）、ステータスバッジ（Allowed / Rejected）が表示されます。
@@ -464,8 +468,8 @@ kind:24133 のリクエストペイロードは `?iv=` の有無で NIP-04 / NIP
 ## 制限事項
 
 - **単一秘密鍵**: 1つの nsec のみサポートします。複数アカウントの同時使用はできません。
-- **自動承認**: bunker:// では新規クライアントは現在の secret で自動ペアリングされ、成功直後に secret をローテ（1 URI = 1 新規）。既知クライアントはシークレットなしで再接続。**Remove** でもローテ。**Reset Secret** で全ペア削除＋次回起動で新 URI。NIP-46 の各メソッドごとの確認ダイアログはありません（NIP-55 とは別）。
-- **bunker:// クライアント管理**: `BunkerClientStore` に pubkey・表示名・perms・活動履歴（ペアリング日時・最終利用日時・直近メソッド）・`RelaysSwitched` フラグ等を保存します（per-client secret は保持しません）。Bunker 停止後もペアリングは残り、既知クライアントは secret なしで再接続可能です。
+- **自動承認と危険 kind ガード**: bunker:// では新規クライアントは現在の secret で自動ペアリングされ、成功直後に secret をローテ（1 URI = 1 新規）。既知クライアントはシークレットなしで再接続。**Remove** でもローテ。**Reset Secret** で全ペア削除＋次回起動で新 URI。通常イベント（ノート・リアクション等）は自動署名されますが、**Confirm sensitive kinds** が ON（デフォルト）の場合、危険 kind（`0`, `3`, `10000`, `10002`）の `sign_event` のみリアルタイム確認ダイアログ／通知で承認を求めます（クライアント＆kind ごとに常時許可も可能）。
+- **bunker:// クライアント管理**: `BunkerClientStore` に pubkey・表示名・perms・活動履歴（ペアリング日時・最終利用日時・直近メソッド）・`RelaysSwitched` / `SwitchedRelays`・`AlwaysAllowedSensitiveKinds` 等を保存します（per-client secret は保持しません）。Bunker 停止後もペアリングは残り、既知クライアントは secret なしで再接続可能です。
 - **nostrconnect:// セッション永続化**: nostrconnect:// セッションは SharedPreferences に保存され、アプリ再起動後も自動復元・再接続されます（`switch_relays` 完了済みのセッションは Switch relays のみに再接続）。クライアントリストからの手動削除は即座に反映されます。
 - **メソッド制限**: `create_account` などの一部 NIP-46 メソッドは未実装です。
 - **ネットワーク依存**: リレーが利用できない場合、クライアントとの通信はできません。

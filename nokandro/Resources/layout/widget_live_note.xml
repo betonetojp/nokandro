@@ -101,64 +101,71 @@
             android:background="@drawable/bg_status_chip" />
     </LinearLayout>
 
-    <!-- Main Content Container with Left/Right Touch Zones -->
-    <FrameLayout
+    <!-- Main Content Container: Avatar (opens profile) + Text Area with Left/Right Touch Zones -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
 
-        <!-- Visual Content (Avatar + Text) -->
-        <LinearLayout
-            android:layout_width="match_parent"
+        <ImageView
+            android:id="@+id/liveNoteAvatar"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:src="@mipmap/ic_launcher"
+            android:layout_marginEnd="8dp"
+            android:scaleType="fitCenter" />
+
+        <FrameLayout
+            android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
+            android:layout_weight="1">
 
-            <ImageView
-                android:id="@+id/liveNoteAvatar"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:src="@mipmap/ic_launcher"
-                android:layout_marginEnd="8dp"
-                android:scaleType="fitCenter" />
-
-            <TextView
-                android:id="@+id/liveNoteText"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:maxLines="3"
-                android:ellipsize="end"
-                android:textSize="12sp"
-                android:lineSpacingMultiplier="1.05"
-                android:includeFontPadding="false"
-                android:textColor="@color/on_surface"
-                android:text="Listening for Nostr posts..." />
-        </LinearLayout>
-
-        <!-- Transparent Touch Targets (Left = Prev, Right = Next) -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="horizontal">
-
-            <FrameLayout
-                android:id="@+id/liveNoteTouchPrev"
-                android:layout_width="0dp"
+            <!-- Visual Content (Text) -->
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:clickable="true"
-                android:background="@android:color/transparent" />
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
 
-            <FrameLayout
-                android:id="@+id/liveNoteTouchNext"
-                android:layout_width="0dp"
+                <TextView
+                    android:id="@+id/liveNoteText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:maxLines="3"
+                    android:ellipsize="end"
+                    android:textSize="12sp"
+                    android:lineSpacingMultiplier="1.05"
+                    android:includeFontPadding="false"
+                    android:textColor="@color/on_surface"
+                    android:text="Listening for Nostr posts..." />
+            </LinearLayout>
+
+            <!-- Transparent Touch Targets (Left = Prev, Right = Next) -->
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:clickable="true"
-                android:background="@android:color/transparent" />
-        </LinearLayout>
-    </FrameLayout>
+                android:orientation="horizontal">
+
+                <FrameLayout
+                    android:id="@+id/liveNoteTouchPrev"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:clickable="true"
+                    android:background="@android:color/transparent" />
+
+                <FrameLayout
+                    android:id="@+id/liveNoteTouchNext"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:clickable="true"
+                    android:background="@android:color/transparent" />
+            </LinearLayout>
+        </FrameLayout>
+    </LinearLayout>
 
     <!-- Bottom Bar: Relative Time (Left, weight 1) + Navigation (Center) + Quick Post (Right, weight 1) -->
     <LinearLayout

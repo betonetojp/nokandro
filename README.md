@@ -74,13 +74,13 @@ The Signer tab provides remote signing capabilities for both NIP-46 (Bunker / no
 
 ### bunker:// (Signer-initiated)
 
-- **Bunker relays (comma separated)**: One or more relays used for bunker communication (default: `wss://ephemeral.snowflare.cc/, wss://yabu.me/`, editable only when the bunker is stopped). Specifying a single relay (such as a local Citrine relay) opens one connection; specifying multiple relays connects to all of them with event deduplication and broadcast responses.
+- **Bunker relays (comma separated)**: One or more relays used for bunker communication (default: `wss://ephemeral.snowflare.cc/, wss://yabu.me/`, editable only when the bunker is stopped). Specifying a single relay (such as a local Citrine relay) opens one connection; specifying multiple relays connects to all of them with event deduplication and broadcast responses. Turning Bunker off/on preserves paired clients unless all previous relays are removed (a confirmation warning is shown if none of the previous relays remain).
 - **NIP-46 Bunker switch**: Starts or stops the bunker service.
 - **Auto start bunker on device boot**: When enabled, bunker starts automatically after reboot if bunker was enabled and valid `nsec`/relay are saved.
+- **Confirm sensitive kinds**: Enabled by default. Prompts with a head-up notification (with **Approve** / **Deny** actions) and an approval dialog showing a human-readable preview before signing sensitive events (`kind: 0` Profile, `kind: 3` Follows, `kind: 10000` Mute List, `kind: 10002` Relay List). You can approve once or check **Always allow** per client & kind.
 - **Bunker URI**: The `bunker://` URI to paste into a NIP-46 compatible client. Displayed when the bunker is running. The secret is **one-time for each new pairing** (URI updates after each successful new client connect and when you **Remove** a client). Share the latest URI from the screen for the next new client.
-- **Copy bunker URI**: Copies the current URI (including the active secret) to the clipboard.
-- **Reset Secret**: Resets the bunker secret, removes **all** paired clients, and stops the bunker. After you turn the bunker on again, share the new URI with every client.
-- **Authorized clients**: Lists paired clients with website icons, names (automatically populated from NIP-46 `connect` client metadata when provided, without overwriting manual renames), and recent activity (relative time and last method). Tap a name to edit its label; use **Remove** to revoke one client (rotates the bunker URI secret and updates the display/copy; other paired clients can reconnect without the new URI). Sessions are sorted with recently active clients on top to help identify abandoned or reset clients.
+- **Copy URI / Show QR / Reset Secret**: Copy the current URI to the clipboard, display it as a scannable **QR code** (with a white backdrop for dark-mode scanning reliability), or reset the bunker secret (removes **all** paired clients and stops the bunker).
+- **Authorized clients**: Lists paired clients with website icons, names (automatically populated from NIP-46 `connect` client metadata when provided, without overwriting manual renames), recent activity (relative time and last method), and a compact **permissions summary** (`Perms: Full access` or allowed methods/kinds + auto-approved sensitive kinds). Tap a client row to open **Client details** (edit label, inspect granted NIP-46 permissions, and toggle per-client auto-approval for sensitive kinds); use **Remove** to revoke one client (rotates the bunker URI secret and updates the display/copy; other paired clients can reconnect without the new URI). Sessions are sorted with recently active clients on top to help identify abandoned or reset clients.
 - **Status**: Shows bunker connection status and client activity. Tap the status chip to open a scrollable in-memory log history dialog with Copy and Clear controls.
 
 ### nostrconnect:// (Client-initiated)
@@ -89,9 +89,9 @@ The Signer tab provides remote signing capabilities for both NIP-46 (Bunker / no
 - **nostrconnect:// URI input**: Paste a `nostrconnect://` URI provided by the client app.
 - **Connect**: Starts a session with the specified client.
 - **Scan QR**: Scans a QR code containing a `nostrconnect://` URI, fills the input field, and shows the same **confirmation dialog** as the deep link.
-- **Client list**: Shows active nostrconnect sessions with client website icons (supports standard favicons, PWA apple-touch-icons, and repository subpaths) and recent activity details. Tap a client name to edit its label; use **Remove** to disconnect. Sessions are sorted by recent activity so obsolete entries stay at the bottom.
+- **Client list**: Shows active nostrconnect sessions with client website icons (supports standard favicons, PWA apple-touch-icons, and repository subpaths), recent activity details, and a **permissions summary**. Tap a client row to open **Client details** (edit label, inspect granted permissions, switched relays, and per-client sensitive kind auto-approval); use **Remove** to disconnect. Sessions are sorted by recent activity so obsolete entries stay at the bottom.
 - **Status**: Tap the status chip to inspect recent NostrConnect logs with Copy and Clear options.
-- **Switch relays (comma separated)**: Configures preferred relays to return when the client calls `switch_relays` upon finishing a `nostrconnect://` handshake (default: `wss://ephemeral.snowflare.cc/, wss://yabu.me/`). Once the client transitions to the switched relays, nokandro automatically disconnects from legacy relays from the initial URI (such as dead/unreachable relays) and persists the switched state so future restarts connect only to the preferred relays. Managed independently from Bunker relay to prevent local/private relay conflicts with HTTPS web apps and ensure reliable session persistence across page reloads.
+- **Switch relays (comma separated)**: Configures preferred relays to return when the client calls `switch_relays` upon finishing a `nostrconnect://` handshake (default: `wss://ephemeral.snowflare.cc/, wss://yabu.me/`). Once the client transitions to the switched relays, nokandro automatically disconnects from legacy relays from the initial URI (such as dead/unreachable relays) and persists the negotiated relays per client so editing Switch relays later applies only to new/unswitched connections without breaking existing sessions. Managed independently from Bunker relay to prevent local/private relay conflicts with HTTPS web apps and ensure reliable session persistence across page reloads.
 - The URI must include at least one `relay` and a `secret` (NIP-46). The signer returns the `secret` in the connect response `result` field for the client to validate.
 
 **Supported NIP-46 methods**: `connect`, `get_public_key`, `sign_event`, `nip04_encrypt`, `nip04_decrypt`, `nip44_encrypt`, `nip44_decrypt`, `switch_relays`, `ping`.
@@ -102,7 +102,8 @@ For **ContentProvider** calls (`content://com.nokakoi.nokandro.*`) and `nostrsig
 
 ### NIP-55 Signer Permissions
 
-Saved permissions (both granted and rejected choices when "Remember my choice" is checked) are listed at the bottom of the Signer tab:
+Saved permissions (both granted and rejected choices when "Remember my choice" is checked) and persistent NIP-55 signing logs are available at the bottom of the Signer tab:
+- **NIP-55 Signer Log History**: A status chip at the top of the card shows the latest NIP-55 request across both ContentProvider and `nostrsigner:` intents (with event kind and outcome). Tap it to view up to 100 persistent log entries with Copy and Clear controls.
 - **Grouped by Application**: Permissions are organized in cards by caller application, displaying the app icon and application name.
 - **Collapsible Lists**: Tap the application header to expand or collapse its permissions list.
 - **Readable Annotations**: Shows request types along with human-readable event kinds (e.g. `Note (kind 1)`, `Reaction (kind 7)`).
@@ -119,8 +120,8 @@ For detailed documentation on the remote signer feature, see [BUNKER.md](BUNKER.
 
 - **Home screen widgets**: nokandro provides three home screen widgets in the Android widget picker:
   - **Nostr Post** (2x1): Displays **Quick Post** on its label. Tap the icon to start/stop the service, or tap the label to open the quick post dialog.
-  - **Nostr Live Note** (4x2, resizable): Single-note real-time reader with circular `kind: 0` author avatars (automatic EXIF orientation correction), `kind: 7` incoming reaction display, `Open` button to view the note in `nokakoi` (`https://nokakoi.com/app/nevent1...`), `☆ React` / `★ Reacted` star button, 50-post history navigation (`«` / `‹` / `›` / `»` and left/right touch zones, expandable up to 100 posts while keeping the viewed post on new arrivals), accidental-tap prevention on margins, and top-bar controls for service toggle (icon), `TTS`/`Muted`, `Timer`, and `Post`.
-  - **Nostr Timeline** (4x4 default, resizable): Vertically scrollable timeline (`ListView`) showing up to 50 recent posts and incoming reactions in chronological order. Each row displays a circular avatar (`kind: 0` cached with 24h refresh), author name (`petname` → `kind: 0` `display_name`/`name`, with unfollowed authors dimmed in gray), relative timestamp, shortened post body (up to 4 lines), and a `☆`/`★` reaction button; tapping a row opens the note in `nokakoi`, and tapping `☆` sends a star reaction synced with Nostr Live Note. Includes top-bar controls for service toggle (icon), `TTS`/`Muted`, `Timer`, and `Post`.
+  - **Nostr Live Note** (4x2, resizable): Single-note real-time reader with circular `kind: 0` author avatars (automatic EXIF orientation correction; tap the avatar to open the author's profile in `nokakoi` via `https://nokakoi.com/app/npub1...`), `kind: 7` incoming reaction display, `Open` button to view the note in `nokakoi` (`https://nokakoi.com/app/nevent1...`), `☆ React` / `★ Reacted` star button, 50-post history navigation (`«` / `‹` / `›` / `»` and left/right touch zones, expandable up to 100 posts while keeping the viewed post on new arrivals), accidental-tap prevention on margins, and top-bar controls for service toggle (icon), `TTS`/`Muted`, `Timer`, and `Post`.
+  - **Nostr Timeline** (4x4 default, resizable): Vertically scrollable timeline (`ListView`) showing up to 50 recent posts and incoming reactions in chronological order. Each row displays a circular avatar (`kind: 0` cached with 24h refresh; tap the avatar to open the author's profile in `nokakoi`), author name (`petname` → `kind: 0` `display_name`/`name`, with unfollowed authors dimmed in gray), relative timestamp, shortened post body (up to 4 lines), and a `☆`/`★` reaction button; tapping a row opens the note in `nokakoi`, and tapping `☆` sends a star reaction synced with Nostr Live Note. Includes top-bar controls for service toggle (icon), `TTS`/`Muted`, `Timer`, and `Post`.
 - **Tasker / automation**: Send broadcast intents to control the service:
   - `com.nokakoi.nokandro.ACTION_START` - Start the service using saved preferences.
   - `com.nokakoi.nokandro.ACTION_STOP` - Stop the service.
@@ -257,13 +258,13 @@ Signer タブは NIP-46 リモート署名および NIP-55 外部署名機能を
 
 ### bunker://（署名者起点）
 
-- **Bunker relays（カンマ区切り）**: Bunker 通信に使用するリレー（デフォルト: `wss://ephemeral.snowflare.cc/, wss://yabu.me/`、Bunker 停止中のみ編集可能）。1 つだけ指定した場合（Citrine ローカルリレー等）は単一接続で動作し、複数指定時はすべてのリレーに同時接続（重複イベント除外＋応答ブロードキャスト）します。
+- **Bunker relays（カンマ区切り）**: Bunker 通信に使用するリレー（デフォルト: `wss://ephemeral.snowflare.cc/, wss://yabu.me/`、Bunker 停止中のみ編集可能）。1 つだけ指定した場合（Citrine ローカルリレー等）は単一接続で動作し、複数指定時はすべてのリレーに同時接続（重複イベント除外＋応答ブロードキャスト）します。Bunker の ON/OFF だけではペア済みクライアントは切れません（前回リレーをすべて削除して完全に入れ替えた場合のみ再接続が必要になり、起動時に確認ダイアログが表示されます）。
 - **NIP-46 Bunker スイッチ**: Bunker サービスの開始/停止。
 - **Auto start bunker on device boot**: 有効にすると、Bunker が ON の状態かつ有効な `nsec`/relay が保存されている場合、端末再起動後に自動起動します。
+- **Confirm sensitive kinds**: デフォルト ON。危険なイベント（`kind: 0` プロフィール、`kind: 3` フォローリスト、`kind: 10000` ミュートリスト、`kind: 10002` リレーリスト）の署名前に、内容要約付きのヘッドアップ通知（**Approve** / **Deny** アクション付き）および確認ダイアログを表示します。今回のみ許可、またはクライアント＆kind 単位で「常時許可（Always allow）」を選択できます。
 - **Bunker URI**: NIP-46 対応クライアントに貼り付ける `bunker://` URI。Bunker 実行中に表示されます。**新規ペア成功ごと**に secret がローテし URI が更新されます（1 URI = 1 新規クライアント。次の新規には画面の最新 URI を Copy）。**Remove** 時も同様に更新されます。
-- **Copy bunker URI**: 現在の URI（secret 含む）をクリップボードにコピーします。
-- **Reset Secret**: シークレットをリセットし、**すべて**のペア済みクライアントを削除して Bunker を停止します。再度 ON にしたら全クライアントに新 URI を共有してください。
-- **Authorized clients**: 認証済みクライアントを Web アイコン・名前（NIP-46 `connect` のクライアントメタデータから自動取得、手動リネーム済みなら上書きしない）・直近活動状況（相対時間と実行メソッド）付きで一覧表示します。名前タップでラベル編集、**Remove** で当該クライアントのみ削除（bunker URI の secret がローテし表示・コピーも更新。他のペア済みクライアントは新 URI なしで再接続可能）。直近に活動のあったクライアントが上位に整列されます。
+- **Copy URI / Show QR / Reset Secret**: 現在の URI をクリップボードにコピー、他端末から読み取りやすい白背景付き **QR コード表示**、またはシークレットリセット（**すべて**のペア済みクライアントを削除して Bunker を停止）を実行します。
+- **Authorized clients**: 認証済みクライアントを Web アイコン・名前（NIP-46 `connect` のクライアントメタデータから自動取得、手動リネーム済みなら上書きしない）・直近活動状況（相対時間と実行メソッド）・**権限サマリー**（`Perms: Full access` 等＋常時許可済み危険 kind）付きで一覧表示します。クライアント行タップで **Client details** ダイアログが開き、ラベル編集・付与された NIP-46 権限一覧の確認・危険 kind の常時許可 ON/OFF が可能です。**Remove** で当該クライアントのみ削除（bunker URI の secret がローテし表示・コピーも更新。他のペア済みクライアントは新 URI なしで再接続可能）。直近に活動のあったクライアントが上位に整列されます。
 - **Status**: Bunker の接続状態やクライアントの動作状況を表示します。ステータス表示をタップすると、直近の送受信・接続遷移ログをダイアログ（Copy / Clear 対応）で確認できます。
 
 ### nostrconnect://（クライアント起点）
@@ -272,9 +273,9 @@ Signer タブは NIP-46 リモート署名および NIP-55 外部署名機能を
 - **nostrconnect:// URI 入力欄**: クライアントアプリから提供された `nostrconnect://` URI を貼り付けます。
 - **Connect**: 指定したクライアントとのセッションを開始します。
 - **Scan QR**: `nostrconnect://` URI を含む QR コードをスキャンし、入力欄に貼り付けたうえでディープリンクと同様の**接続確認ダイアログ**が表示されます。
-- **クライアントリスト**: アクティブな nostrconnect セッションをクライアント Web アイコンおよび直近活動状況付きで表示します。名前をタップしてラベルを編集、**Remove** で切断できます。直近に活動のあったクライアントが上位に整列されます。
+- **クライアントリスト**: アクティブな nostrconnect セッションをクライアント Web アイコン・直近活動状況・**権限サマリー**付きで表示します。クライアント行をタップして **Client details** ダイアログ（ラベル編集・付与権限一覧・切替済みリレー確認・危険 kind の常時許可 ON/OFF）を開き、**Remove** で切断できます。直近に活動のあったクライアントが上位に整列されます。
 - **Status**: NostrConnect のステータス表示をタップすると、直近の送受信・接続遷移ログをダイアログ（Copy / Clear 対応）で確認できます。
-- **Switch relays（切り替え先リレー設定）**: クライアントが接続完了後に `switch_relays` を呼び出した際にサイナー側から推奨リレーとして返すリレーを設定できます（カンマ区切りで複数指定可能、デフォルト: `wss://ephemeral.snowflare.cc/, wss://yabu.me/`）。クライアントが切り替え先リレーへ移行した後は、元の `nostrconnect://` URI に含まれていた旧リレー（死にリレー等）を自動切断し、次回再起動以降も推奨リレーのみに接続します。Bunker 通信用リレーとは独立して管理されるため、Bunker にローカルリレーを設定していても外部 Web アプリのブラウザ制約（HTTPS からの平文 ws 遮断など）による通信障害を防ぎ、ページリロード時にも確実にセッションが復元されます。
+- **Switch relays（切り替え先リレー設定）**: クライアントが接続完了後に `switch_relays` を呼び出した際にサイナー側から推奨リレーとして返すリレーを設定できます（カンマ区切りで複数指定可能、デフォルト: `wss://ephemeral.snowflare.cc/, wss://yabu.me/`）。クライアントが切り替え先リレーへ移行した後は、元の `nostrconnect://` URI に含まれていた旧リレー（死にリレー等）を自動切断し、切り替え先リレーをクライアント単位で永続化します（後から Switch relays を変更しても既存の切替済みセッションは維持され、新規・未切替セッションにのみ適用されます）。Bunker 通信用リレーとは独立して管理されるため、Bunker にローカルリレーを設定していても外部 Web アプリのブラウザ制約（HTTPS からの平文 ws 遮断など）による通信障害を防ぎ、ページリロード時にも確実にセッションが復元されます。
 - NIP-46に従い、URIには少なくとも1つ以上の `relay` と `secret` パラメータが必須です。
 
 **対応 NIP-46 メソッド**: `connect`, `get_public_key`, `sign_event`, `nip04_encrypt`, `nip04_decrypt`, `nip44_encrypt`, `nip44_decrypt`, `switch_relays`, `ping`
@@ -285,7 +286,8 @@ Signer タブは NIP-46 リモート署名および NIP-55 外部署名機能を
 
 ### NIP-55 署名権限の管理
 
-「Remember my choice」にチェックを入れて保存された権限（許可または拒否）の一覧が、Signer タブの最下部に表示されます。
+「Remember my choice」にチェックを入れて保存された権限（許可または拒否）の一覧と、永続化された NIP-55 署名ログ履歴が Signer タブの最下部に表示されます。
+- **NIP-55 署名ログ履歴**: カード上部のステータスチップに ContentProvider / `nostrsigner:` Intent 双方の最新リクエストを表示します。タップするとアプリ再起動後も保持される直近 100 件のログ履歴ダイアログ（Copy / Clear 対応）が開きます。
 - **アプリごとのグループ表示**: 呼び出し元アプリごとにカードでグループ化され、アプリアイコンとアプリ名が表示されます。
 - **折りたたみ表示**: アプリヘッダーをタップして権限一覧を展開・折りたたみできます。
 - **わかりやすい注釈**: 要求種別とわかりやすいイベント種別注釈（例: `Note (kind 1)`, `Reaction (kind 7)` 等）が表示されます。
@@ -302,8 +304,8 @@ Signer タブは NIP-46 リモート署名および NIP-55 外部署名機能を
 
 - **ホーム画面ウィジェット**: Android のウィジェット一覧から用途に合わせて 3 種類を配置できます。
   - **Nostr Post**（2x1）: 画面上のラベルは **Quick Post** と表示されます。アイコンタップでサービスの ON/OFF、ラベルタップでクイック投稿ダイアログを開けます。
-  - **Nostr Live Note**（4x2・リサイズ対応）: 1 件ずつリアルタイムに閲覧できるウィジェット。円形アバター（`kind: 0`・Exif 向き自動補正）、受信リアクション（`kind: 7`）表示、`Open`（`nokakoi` の `nevent1...` で開く）、`☆ React` / `★ Reacted` ボタン、通常 50 件（過去投稿閲覧中は新着時に最大 100 件キープして表示位置を維持、最新復帰時に自動トリミング）の履歴ナビゲーション（`«` / `‹` / `›` / `»` および左右タッチ領域）、下部余白の誤タップ防止、上部バーからのサービス ON/OFF（アイコン）・`TTS`/`Muted`・`Timer`・`Post` 操作に対応。
-  - **Nostr Timeline**（標準 4x4・縦横リサイズ対応）: 直近 50 件の投稿・受信リアクションを縦スクロール（`ListView`）で一覧表示できるタイムラインウィジェット。各行に円形アバター（`kind: 0` 24 時間 TTL 自動更新対応）・投稿者名（`petname` → `kind: 0` の `display_name`/`name`、非フォローはグレー表示で区別）・相対時刻・本文（最大 4 行・URL 短縮）・`☆`/`★` ボタンを備え、行タップでその投稿を `nokakoi` で開き、`☆` タップでスターリアクション送信（Nostr Live Note とも状態同期）が可能です。上部バーからサービス ON/OFF（アイコン）・`TTS`/`Muted`・`Timer`・`Post` 操作も行えます。
+  - **Nostr Live Note**（4x2・リサイズ対応）: 1 件ずつリアルタイムに閲覧できるウィジェット。円形アバター（`kind: 0`・Exif 向き自動補正、アバタータップで `nokakoi` のプロフィール `https://nokakoi.com/app/npub1...` を開く）、受信リアクション（`kind: 7`）表示、`Open`（`nokakoi` の `nevent1...` で開く）、`☆ React` / `★ Reacted` ボタン、通常 50 件（過去投稿閲覧中は新着時に最大 100 件キープして表示位置を維持、最新復帰時に自動トリミング）の履歴ナビゲーション（`«` / `‹` / `›` / `»` および左右タッチ領域）、下部余白の誤タップ防止、上部バーからのサービス ON/OFF（アイコン）・`TTS`/`Muted`・`Timer`・`Post` 操作に対応。
+  - **Nostr Timeline**（標準 4x4・縦横リサイズ対応）: 直近 50 件の投稿・受信リアクションを縦スクロール（`ListView`）で一覧表示できるタイムラインウィジェット。各行に円形アバター（`kind: 0` 24 時間 TTL 自動更新対応、アバタータップで `nokakoi` のプロフィールを開く）・投稿者名（`petname` → `kind: 0` の `display_name`/`name`、非フォローはグレー表示で区別）・相対時刻・本文（最大 4 行・URL 短縮）・`☆`/`★` ボタンを備え、行タップでその投稿を `nokakoi` で開き、`☆` タップでスターリアクション送信（Nostr Live Note とも状態同期）が可能です。上部バーからサービス ON/OFF（アイコン）・`TTS`/`Muted`・`Timer`・`Post` 操作も行えます。
 - **Tasker / 自動化**: ブロードキャスト Intent でサービスを制御できます。
   - `com.nokakoi.nokandro.ACTION_START` - 保存済みの設定でサービスを開始。
   - `com.nokakoi.nokandro.ACTION_STOP` - サービスを停止。

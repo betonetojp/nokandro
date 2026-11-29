@@ -15,12 +15,17 @@ namespace nokandro
             var package = CallingPackage;
             var method = AuthorityToMethod(Authority);
             var args = (projection != null && projection.Length > 0) ? projection : (selectionArgs ?? []);
+            var kind = ExtractEventKind(method, args);
 
             if (Nip55PermissionStore.IsAlwaysRejected(Context!, package, method))
-                return RejectedCursor();
-
-            if (!Nip55PermissionStore.HasPermission(Context!, package, method, ExtractEventKind(method, args)))
             {
+                Nip55LogStore.AddLog(Context, package, method, kind, "provider", "REJECTED");
+                return RejectedCursor();
+            }
+
+            if (!Nip55PermissionStore.HasPermission(Context!, package, method, kind))
+            {
+                Nip55LogStore.AddLog(Context, package, method, kind, "provider", "PROMPT");
                 NostrSignerProviderPrompt.TryStartApproval(Context!, method, args, package);
                 return null;
             }
@@ -28,14 +33,17 @@ namespace nokandro
             try
             {
                 if (!NostrSignerOperations.TryLoadPrivateKey(Context!, out var privKey, out var pubkeyHex) || privKey == null)
+                {
+                    Nip55LogStore.AddLog(Context, package, method, kind, "provider", "ERR: nsec not configured");
                     return null;
+                }
 
                 var currentUser = GetArg(args, 2);
                 if (string.IsNullOrEmpty(currentUser) && method != "get_public_key")
                     currentUser = GetArg(args, 1);
                 NostrSignerOperations.ValidateCurrentUser(currentUser, pubkeyHex);
 
-                return Authority switch
+                ICursor? cursor = Authority switch
                 {
                     "com.nokakoi.nokandro.GET_PUBLIC_KEY" => ResultCursor(NostrSignerOperations.GetPublicKey(privKey)),
                     "com.nokakoi.nokandro.SIGN_EVENT" => SignEventCursor(args, privKey),
@@ -46,9 +54,15 @@ namespace nokandro
                     "com.nokakoi.nokandro.DECRYPT_ZAP_EVENT" => ResultCursor(NostrZapDecrypt.Decrypt(GetArg(args, 0), privKey, pubkeyHex)),
                     _ => null
                 };
+                if (cursor != null)
+                {
+                    Nip55LogStore.AddLog(Context, package, method, kind, "provider", "OK");
+                }
+                return cursor;
             }
-            catch
+            catch (Exception ex)
             {
+                Nip55LogStore.AddLog(Context, package, method, kind, "provider", "ERR: " + ex.Message);
                 return null;
             }
         }

@@ -122,7 +122,7 @@ namespace nokandro
             _pubkeyHex = BitConverter.ToString(pubBytes).Replace("-", "").ToLowerInvariant();
 
             _secret = !string.IsNullOrEmpty(secret) ? secret : GenerateSecret();
-            _handler = new Nip46Handler(_privKey, _pubkeyHex, _relays);
+            _handler = new Nip46Handler(_privKey, _pubkeyHex, _relays, approveSignEventAsync: _options?.ApproveSignEventAsync);
             _handler.OnActivity += (pk, summary) => OnActivity?.Invoke(pk, summary);
 
             foreach (var pk in _authorizedClients)

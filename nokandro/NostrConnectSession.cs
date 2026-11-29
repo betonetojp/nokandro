@@ -140,7 +140,7 @@ namespace nokandro
         private const string TAG = "NostrConnectSession";
         private readonly byte[] _privKey;
         private readonly string _signerPubkeyHex;
-        private readonly string[]? _switchRelays;
+        private volatile string[]? _switchRelays;
         private readonly NostrConnectUri _connectUri;
         private readonly Nip46Handler _handler;
         private CancellationTokenSource? _cts;
@@ -165,10 +165,46 @@ namespace nokandro
         public event Action<string, string?>? OnClientPaired;
         /// <summary>Client activity performed (pubkey, method summary).</summary>
         public event Action<string, string>? OnActivity;
-        /// <summary>Fired when legacy URI relays have been dropped after switch_relays.</summary>
-        public event Action<string>? OnRelaysSwitched;
+        /// <summary>Fired when legacy URI relays have been dropped after switch_relays (clientPubkey, switchedRelays).</summary>
+        public event Action<string, string[]>? OnRelaysSwitched;
 
-        public NostrConnectSession(byte[] privKey, NostrConnectUri connectUri, bool preAuthenticated = false, Nip46Permissions? initialPerms = null, IEnumerable<string>? switchRelays = null, bool relaysSwitched = false)
+        /// <summary>
+        /// Updates the preferred switch_relays list for sessions that have not yet switched,
+        /// leaving already-switched sessions bound to their negotiated relays.
+        /// Also opens connections to any newly added switch relays while running.
+        /// </summary>
+        public void UpdateSwitchRelays(IEnumerable<string>? switchRelays)
+        {
+            if (_relaysSwitched) return;
+            var updated = switchRelays?.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToArray();
+            _switchRelays = updated;
+            _handler.UpdatePreferredRelays(updated);
+
+            if (!IsRunning || _cts == null || _cts.IsCancellationRequested || updated == null || updated.Length == 0)
+                return;
+
+            var cToken = _cts.Token;
+            lock (_wsClients)
+            {
+                if (_relaysSwitched || !IsRunning) return;
+                foreach (var relay in updated)
+                {
+                    if (string.IsNullOrEmpty(relay)) continue;
+                    if (_wsClients.Any(c => string.Equals(NormalizeRelayUrl(c.Url), NormalizeRelayUrl(relay), StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    AddAndStartRelayClientLocked(relay, cToken);
+                }
+            }
+        }
+
+        public NostrConnectSession(
+            byte[] privKey,
+            NostrConnectUri connectUri,
+            bool preAuthenticated = false,
+            Nip46Permissions? initialPerms = null,
+            IEnumerable<string>? switchRelays = null,
+            bool relaysSwitched = false,
+            Func<string, int, string, CancellationToken, Task<(bool approved, string? reason)>>? approveSignEventAsync = null)
         {
             _privKey = privKey;
             _connectUri = connectUri;
@@ -178,7 +214,7 @@ namespace nokandro
             _relaysSwitched = relaysSwitched && _switchRelays != null && _switchRelays.Length > 0;
             var pubBytes = NostrCrypto.GetPublicKey(privKey);
             _signerPubkeyHex = BitConverter.ToString(pubBytes).Replace("-", "").ToLowerInvariant();
-            _handler = new Nip46Handler(_privKey, _signerPubkeyHex, _connectUri.Relays, _switchRelays);
+            _handler = new Nip46Handler(_privKey, _signerPubkeyHex, _connectUri.Relays, _switchRelays, approveSignEventAsync);
             _handler.OnActivity += (pk, summary) => OnActivity?.Invoke(pk, summary);
             var perms = initialPerms ?? Nip46Permissions.Parse(_connectUri.Perms);
             if (preAuthenticated)
@@ -227,48 +263,53 @@ namespace nokandro
                 _wsClients.Clear();
                 _connectAckSentRelays.Clear();
                 _initialConnectResponseEvent = null;
+                var cToken = _cts.Token;
                 foreach (var relay in targetRelays)
                 {
-                    var client = new NostrWebSocketClient(relay, $"NostrConnectSession_{relay.GetHashCode():x}");
-                    _wsClients.Add(client);
-
-                    var r = relay;
-                    var cToken = _cts.Token;
-
-                    client.OnMessageReceived += async msg =>
-                    {
-                        try { await HandleRawMessage(client, msg, cToken); }
-                        catch (System.OperationCanceledException) { }
-                        catch (Exception ex) { Log("HandleRawMessage error: " + ex.Message); }
-                    };
-
-                    client.OnStateChanged += async state =>
-                    {
-                        if (state == WebSocketState.Open)
-                        {
-                            Log($"Connected to {r}");
-                            var subId = "nc_" + r.GetHashCode().ToString("x");
-                            var since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
-                            var reqJson = $"[\"REQ\",\"{subId}\",{{\"kinds\":[24133],\"authors\":[\"{_connectUri.ClientPubkey}\"],\"#p\":[\"{_signerPubkeyHex}\"],\"since\":{since}}}]";
-                            await SendTextAsync(client, reqJson, cToken);
-
-                            bool shouldSendAck = false;
-                            lock (_connectAckSentRelays)
-                            {
-                                if (!_preAuthenticated && _connectAckSentRelays.Add(r))
-                                    shouldSendAck = true;
-                            }
-                            if (shouldSendAck)
-                            {
-                                await SendConnectResponseAsync(cToken);
-                            }
-                        }
-                    };
-
-                    client.OnLog += msg => Log(msg);
-                    client.Start();
+                    AddAndStartRelayClientLocked(relay, cToken);
                 }
             }
+        }
+
+        private void AddAndStartRelayClientLocked(string relay, CancellationToken cToken)
+        {
+            var client = new NostrWebSocketClient(relay, $"NostrConnectSession_{relay.GetHashCode():x}");
+            _wsClients.Add(client);
+
+            var r = relay;
+
+            client.OnMessageReceived += async msg =>
+            {
+                try { await HandleRawMessage(client, msg, cToken); }
+                catch (System.OperationCanceledException) { }
+                catch (Exception ex) { Log("HandleRawMessage error: " + ex.Message); }
+            };
+
+            client.OnStateChanged += async state =>
+            {
+                if (state == WebSocketState.Open)
+                {
+                    Log($"Connected to {r}");
+                    var subId = "nc_" + r.GetHashCode().ToString("x");
+                    var since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
+                    var reqJson = $"[\"REQ\",\"{subId}\",{{\"kinds\":[24133],\"authors\":[\"{_connectUri.ClientPubkey}\"],\"#p\":[\"{_signerPubkeyHex}\"],\"since\":{since}}}]";
+                    await SendTextAsync(client, reqJson, cToken);
+
+                    bool shouldSendAck = false;
+                    lock (_connectAckSentRelays)
+                    {
+                        if (!_preAuthenticated && _connectAckSentRelays.Add(r))
+                            shouldSendAck = true;
+                    }
+                    if (shouldSendAck)
+                    {
+                        await SendConnectResponseAsync(cToken);
+                    }
+                }
+            };
+
+            client.OnLog += msg => Log(msg);
+            client.Start();
         }
 
         public void Stop()
@@ -467,7 +508,7 @@ namespace nokandro
             Log(legacyClients.Count > 0
                 ? $"Switched to preferred relays; disconnected {legacyClients.Count} legacy relay(s)"
                 : "Switched to preferred relays");
-            OnRelaysSwitched?.Invoke(_connectUri.ClientPubkey);
+            OnRelaysSwitched?.Invoke(_connectUri.ClientPubkey, _switchRelays ?? []);
         }
 
         private string HandleConnect(string senderPubkey, JsonElement paramsArr)

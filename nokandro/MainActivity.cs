@@ -18,6 +18,8 @@ namespace nokandro
     [IntentFilter([Android.Service.QuickSettings.TileService.ActionQsTilePreferences])]
     public partial class MainActivity : AppCompatActivity
     {
+        public static bool IsInForeground { get; private set; }
+
         const string PREFS_NAME = "nokandro_prefs";
         const string PREF_VOICE_FOLLOWED = "pref_voice_followed";
         const string PREF_VOICE_OTHER = "pref_voice_other";
@@ -78,6 +80,9 @@ namespace nokandro
         private TextView? _ncStatusText;
         private LinearLayout? _ncStatusContainer;
         private LinearLayout? _ncClientList;
+        private LinearLayout? _nip55LogContainer;
+        private View? _nip55LogDot;
+        private TextView? _nip55LogText;
         private LinearLayout? _nip55ClientList;
         private readonly HashSet<string> _expandedNip55Apps = new();
         private BroadcastReceiver? _ncReceiver;
@@ -959,6 +964,7 @@ namespace nokandro
             var bunkerAutoStartSwitch = FindViewById<Switch>(Resource.Id.bunkerAutoStartSwitch);
             var bunkerUriText = FindViewById<TextView>(Resource.Id.bunkerUriText);
             var bunkerCopyBtn = FindViewById<Button>(Resource.Id.bunkerCopyBtn);
+            var bunkerShowQrBtn = FindViewById<Button>(Resource.Id.bunkerShowQrBtn);
             var bunkerResetSecretBtn = FindViewById<Button>(Resource.Id.bunkerResetSecretBtn);
             _bunkerStatusContainer = FindViewById<LinearLayout>(Resource.Id.bunkerStatusContainer);
             _bunkerStatusDot = FindViewById<View>(Resource.Id.bunkerStatusDot);
@@ -1087,7 +1093,20 @@ namespace nokandro
                     || intent.Action == "nokandro.ACTION_BUNKER_CLIENT_RECONNECTED"
                     || intent.Action == "nokandro.ACTION_BUNKER_CLIENT_ACTIVITY")
                 {
-                    try { RunOnUiThread(() => RefreshBunkerAuthorizedList()); } catch { }
+                    try
+                    {
+                        RunOnUiThread(() =>
+                        {
+                            RefreshBunkerAuthorizedList();
+                            if (_lastNcPubkeys != null && _lastNcUris != null)
+                                RefreshNostrConnectClientList(_lastNcPubkeys, _lastNcUris);
+                        });
+                    }
+                    catch { }
+                }
+                else if (intent.Action == Nip55LogStore.ACTION_NIP55_LOG)
+                {
+                    try { RunOnUiThread(() => UpdateNip55LogSummary()); } catch { }
                 }
 
             };
@@ -1102,6 +1121,7 @@ namespace nokandro
                 bunkerFilter.AddAction("nokandro.ACTION_BUNKER_CLIENTS_CHANGED");
                 bunkerFilter.AddAction("nokandro.ACTION_BUNKER_CLIENT_RECONNECTED");
                 bunkerFilter.AddAction("nokandro.ACTION_BUNKER_CLIENT_ACTIVITY");
+                bunkerFilter.AddAction(Nip55LogStore.ACTION_NIP55_LOG);
                 LocalBroadcast.RegisterReceiver(_bunkerReceiver, bunkerFilter);
             }
             catch { }
@@ -1132,6 +1152,16 @@ namespace nokandro
                 };
             }
 
+            var nip46ConfirmSensitiveSwitch = FindViewById<Switch>(Resource.Id.nip46ConfirmSensitiveSwitch);
+            if (nip46ConfirmSensitiveSwitch != null)
+            {
+                try { nip46ConfirmSensitiveSwitch.Checked = _settingsRepo.Nip46ConfirmSensitiveKinds; } catch { }
+                nip46ConfirmSensitiveSwitch.CheckedChange += (s, e) =>
+                {
+                    try { _settingsRepo.Nip46ConfirmSensitiveKinds = e.IsChecked; } catch { }
+                };
+            }
+
             if (_bunkerBatteryOptBtn != null)
             {
                 UpdateBatteryOptimizationButton();
@@ -1155,34 +1185,92 @@ namespace nokandro
                 // Disable relay edit while bunker is running
                 try { if (bunkerRelayEdit != null) { bunkerRelayEdit.Enabled = !BunkerService.IsBunkerActive; bunkerRelayEdit.Alpha = BunkerService.IsBunkerActive ? 0.45f : 1.0f; } } catch { }
 
-                bunkerSwitch.CheckedChange += (s, e) =>
+                var suppressBunkerSwitchEvent = false;
+
+                void ApplyBunkerSwitchState(bool isChecked)
                 {
                     if (bunkerContainer != null)
-                        bunkerContainer.Visibility = e.IsChecked ? ViewStates.Visible : ViewStates.Gone;
+                        bunkerContainer.Visibility = isChecked ? ViewStates.Visible : ViewStates.Gone;
 
                     // Enable/disable relay edit based on bunker state
-                    try { if (bunkerRelayEdit != null) { bunkerRelayEdit.Enabled = !e.IsChecked; bunkerRelayEdit.Alpha = e.IsChecked ? 0.45f : 1.0f; } } catch { }
+                    try { if (bunkerRelayEdit != null) { bunkerRelayEdit.Enabled = !isChecked; bunkerRelayEdit.Alpha = isChecked ? 0.45f : 1.0f; } } catch { }
 
                     // Persist user's bunker switch preference
                     try
                     {
                         var prefs = GetSharedPreferences(PREFS_NAME, FileCreationMode.Private);
                         var edit = prefs?.Edit();
-                        if (edit != null) { edit.PutBoolean(PREF_BUNKER_ENABLED, e.IsChecked); edit.Apply(); }
+                        if (edit != null) { edit.PutBoolean(PREF_BUNKER_ENABLED, isChecked); edit.Apply(); }
                     }
                     catch { }
 
-                    UpdateNostrConnectUIState(e.IsChecked);
+                    UpdateNostrConnectUIState(isChecked);
 
-                    if (e.IsChecked && !BunkerService.IsBunkerActive)
+                    if (isChecked && !BunkerService.IsBunkerActive)
                     {
                         StartBunkerService(bunkerRelayEdit, nsec);
                         MaybePromptBatteryOptimization();
                     }
-                    else if (!e.IsChecked && BunkerService.IsBunkerActive)
+                    else if (!isChecked && BunkerService.IsBunkerActive)
                     {
                         StopBunkerService();
                     }
+                }
+
+                bunkerSwitch.CheckedChange += (s, e) =>
+                {
+                    if (suppressBunkerSwitchEvent) return;
+
+                    if (e.IsChecked && !BunkerService.IsBunkerActive)
+                    {
+                        try
+                        {
+                            var pairedBunkerClients = bunkerStore.GetBunkerAuthorized(this);
+                            var lastActiveRaw = _settingsRepo.LastActiveBunkerRelays;
+                            if (pairedBunkerClients.Count > 0 && !string.IsNullOrWhiteSpace(lastActiveRaw))
+                            {
+                                var prevRelays = SettingsRepository.ParseRelayList(lastActiveRaw);
+                                var nextRaw = bunkerRelayEdit?.Text?.Trim();
+                                if (string.IsNullOrWhiteSpace(nextRaw))
+                                    nextRaw = SettingsRepository.DEFAULT_BUNKER_RELAYS;
+                                var nextRelays = SettingsRepository.ParseRelayList(nextRaw);
+                                if (nextRelays.Length == 0)
+                                    nextRelays = SettingsRepository.ParseRelayList(SettingsRepository.DEFAULT_BUNKER_RELAYS);
+
+                                if (!SettingsRepository.HasRelayOverlap(prevRelays, nextRelays))
+                                {
+                                    void RevertSwitch()
+                                    {
+                                        suppressBunkerSwitchEvent = true;
+                                        try
+                                        {
+                                            bunkerSwitch.Checked = false;
+                                            if (bunkerContainer != null) bunkerContainer.Visibility = ViewStates.Gone;
+                                            if (bunkerRelayEdit != null) { bunkerRelayEdit.Enabled = true; bunkerRelayEdit.Alpha = 1.0f; }
+                                        }
+                                        finally
+                                        {
+                                            suppressBunkerSwitchEvent = false;
+                                        }
+                                    }
+
+                                    var warnDialog = DialogHelper.CreateBuilder(this)
+                                        .SetTitle("Bunker relays replaced")
+                                        .SetMessage("None of the previous Bunker relays remain in the new list.\nExisting bunker:// clients will need to reconnect using the updated bunker:// URI.\n\nStart Bunker with the new relays?")
+                                        .SetPositiveButton("Start", (ds, de) => ApplyBunkerSwitchState(true))
+                                        .SetNegativeButton("Cancel", (ds, de) => RevertSwitch())
+                                        .Create();
+                                    warnDialog.CancelEvent += (ds, de) => RevertSwitch();
+                                    warnDialog.Show();
+                                    DialogHelper.ApplyThemeColors(warnDialog, this);
+                                    return;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    ApplyBunkerSwitchState(e.IsChecked);
                 };
                 // Restore user's desired bunker state (attempt start if user had enabled it)
                 try
@@ -1195,7 +1283,20 @@ namespace nokandro
                     {
                         // Start explicitly so startup does not depend on the switch event order.
                         StartBunkerService(bunkerRelayEdit, nsec);
-                        if (bunkerSwitch != null) bunkerSwitch.Checked = true;
+                        if (bunkerSwitch != null)
+                        {
+                            suppressBunkerSwitchEvent = true;
+                            try
+                            {
+                                bunkerSwitch.Checked = true;
+                                if (bunkerContainer != null) bunkerContainer.Visibility = ViewStates.Visible;
+                                if (bunkerRelayEdit != null) { bunkerRelayEdit.Enabled = false; bunkerRelayEdit.Alpha = 0.45f; }
+                            }
+                            finally
+                            {
+                                suppressBunkerSwitchEvent = false;
+                            }
+                        }
 
                         if (!BunkerService.IsBunkerActive)
                         {
@@ -1231,6 +1332,27 @@ namespace nokandro
                         Toast.MakeText(this, "Copied", ToastLength.Short)?.Show();
                     }
                     catch { }
+                };
+            }
+
+            if (bunkerShowQrBtn != null)
+            {
+                bunkerShowQrBtn.Click += (s, e) =>
+                {
+                    try
+                    {
+                        var uri = BunkerService.CurrentBunkerInstance?.BunkerUri ?? BunkerService.LastBunkerUri;
+                        if (string.IsNullOrEmpty(uri))
+                        {
+                            Toast.MakeText(this, "Bunker is not running", ToastLength.Short)?.Show();
+                            return;
+                        }
+                        ShowBunkerQrDialog(uri);
+                    }
+                    catch (Exception ex)
+                    {
+                        Toast.MakeText(this, "QR error: " + ex.Message, ToastLength.Short)?.Show();
+                    }
                 };
             }
 
@@ -1287,10 +1409,32 @@ namespace nokandro
                 {
                     if (!e.HasFocus)
                     {
-                        var val = ncSwitchRelaysEdit.Text?.Trim();
-                        if (string.IsNullOrWhiteSpace(val))
-                            val = SettingsRepository.DEFAULT_NOSTRCONNECT_SWITCH_RELAYS;
-                        _settingsRepo.NostrConnectSwitchRelays = val;
+                        try
+                        {
+                            var prevRelays = SettingsRepository.ParseRelayList(_settingsRepo.NostrConnectSwitchRelays);
+                            var val = ncSwitchRelaysEdit.Text?.Trim();
+                            if (string.IsNullOrWhiteSpace(val))
+                            {
+                                val = SettingsRepository.DEFAULT_NOSTRCONNECT_SWITCH_RELAYS;
+                                ncSwitchRelaysEdit.Text = val;
+                            }
+                            var nextRelays = SettingsRepository.ParseRelayList(val);
+                            if (nextRelays.Length == 0)
+                            {
+                                val = SettingsRepository.DEFAULT_NOSTRCONNECT_SWITCH_RELAYS;
+                                ncSwitchRelaysEdit.Text = val;
+                                nextRelays = SettingsRepository.ParseRelayList(val);
+                            }
+
+                            var changed = !SettingsRepository.AreRelayListsEqual(prevRelays, nextRelays);
+                            _settingsRepo.NostrConnectSwitchRelays = val;
+                            if (changed)
+                            {
+                                BunkerService.UpdateActiveNostrConnectSwitchRelays(nextRelays);
+                                Toast.MakeText(this, "Switch relays saved (applies to new connections)", ToastLength.Short)?.Show();
+                            }
+                        }
+                        catch { }
                     }
                 };
             }
@@ -1301,8 +1445,29 @@ namespace nokandro
             _ncStatusDot = FindViewById<View>(Resource.Id.ncStatusDot);
             _ncStatusText = FindViewById<TextView>(Resource.Id.ncStatusText);
             _ncClientList = FindViewById<LinearLayout>(Resource.Id.ncClientList);
+            _nip55LogContainer = FindViewById<LinearLayout>(Resource.Id.nip55LogContainer);
+            _nip55LogDot = FindViewById<View>(Resource.Id.nip55LogDot);
+            _nip55LogText = FindViewById<TextView>(Resource.Id.nip55LogText);
             _nip55ClientList = FindViewById<LinearLayout>(Resource.Id.nip55ClientList);
             try { RefreshNip55PermissionList(); } catch { }
+            try { UpdateNip55LogSummary(); } catch { }
+
+            if (_nip55LogContainer != null)
+            {
+                _nip55LogContainer.Clickable = true;
+                _nip55LogContainer.Focusable = true;
+                _nip55LogContainer.Click += (s, e) =>
+                {
+                    ShowLogHistoryDialog(
+                        "NIP-55 Signer Log History",
+                        () => Nip55LogStore.GetLogs(this),
+                        () =>
+                        {
+                            Nip55LogStore.Clear(this);
+                            UpdateNip55LogSummary();
+                        });
+                };
+            }
 
             if (_ncStatusContainer != null)
             {
@@ -2000,6 +2165,7 @@ namespace nokandro
 
         protected override void OnPause()
         {
+            IsInForeground = false;
             base.OnPause();
             try { _countdownTimer?.Dispose(); _countdownTimer = null; } catch { }
             try
@@ -2029,6 +2195,7 @@ namespace nokandro
         protected override void OnResume()
         {
             base.OnResume();
+            IsInForeground = true;
             try
             {
                 // Sync UI state
@@ -2247,6 +2414,13 @@ namespace nokandro
                 }
                 catch { }
                 try { RefreshNip55PermissionList(); } catch { }
+                try { UpdateNip55LogSummary(); } catch { }
+                try
+                {
+                    var sensitiveSw = FindViewById<Switch>(Resource.Id.nip46ConfirmSensitiveSwitch);
+                    if (sensitiveSw != null) sensitiveSw.Checked = _settingsRepo.Nip46ConfirmSensitiveKinds;
+                }
+                catch { }
                 try { HandleCustomIntent(Intent); } catch { }
             }
             catch { }
@@ -2639,6 +2813,114 @@ namespace nokandro
             DialogHelper.ApplyThemeColors(dialog, this);
         }
 
+        private void ShowBunkerQrDialog(string bunkerUri)
+        {
+            var density = Resources?.DisplayMetrics?.Density ?? 2.0f;
+            var qrSizePx = (int)(260 * density);
+            var qrBitmap = QrCodeGenerator.RenderBitmap(bunkerUri, qrSizePx, quietZoneModules: 4);
+            if (qrBitmap == null)
+            {
+                Toast.MakeText(this, "Failed to generate QR code", ToastLength.Short)?.Show();
+                return;
+            }
+
+            var container = new LinearLayout(this)
+            {
+                Orientation = Orientation.Vertical,
+                LayoutParameters = new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+            };
+            container.SetGravity(GravityFlags.CenterHorizontal);
+            var padH = (int)(20 * density);
+            var padV = (int)(16 * density);
+            container.SetPadding(padH, padV, padH, (int)(8 * density));
+
+            // Keep solid white backdrop even in dark theme so scanners can reliably read the QR code
+            var qrFrame = new FrameLayout(this)
+            {
+                LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent)
+            };
+            var frameBg = new Android.Graphics.Drawables.GradientDrawable();
+            frameBg.SetColor(Android.Graphics.Color.White);
+            frameBg.SetCornerRadius(12 * density);
+            qrFrame.Background = frameBg;
+            var framePad = (int)(8 * density);
+            qrFrame.SetPadding(framePad, framePad, framePad, framePad);
+
+            var imageView = new ImageView(this)
+            {
+                LayoutParameters = new FrameLayout.LayoutParams(qrSizePx, qrSizePx)
+            };
+            imageView.SetScaleType(ImageView.ScaleType.FitCenter);
+            var drawable = new Android.Graphics.Drawables.BitmapDrawable(Resources, qrBitmap);
+            drawable.SetFilterBitmap(false);
+            imageView.SetImageDrawable(drawable);
+            qrFrame.AddView(imageView);
+            container.AddView(qrFrame);
+
+            var hintTv = new TextView(this)
+            {
+                Text = "Scan this QR code from a NIP-46 client.\nThe secret rotates automatically after each new pairing.",
+                TextSize = 12f,
+                Gravity = GravityFlags.CenterHorizontal
+            };
+            var hintLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+            hintLp.TopMargin = (int)(12 * density);
+            hintTv.LayoutParameters = hintLp;
+            try { hintTv.SetTextColor(DialogHelper.OnSurfaceVariantColor(this)); } catch { }
+            container.AddView(hintTv);
+
+            var dialog = DialogHelper.CreateBuilder(this)
+                .SetTitle("Bunker URI QR Code")
+                .SetView(container)
+                .SetPositiveButton("Copy URI", (s, e) =>
+                {
+                    try
+                    {
+                        var cm = (Android.Content.ClipboardManager?)GetSystemService(ClipboardService);
+                        if (cm != null)
+                            cm.PrimaryClip = Android.Content.ClipData.NewPlainText("bunker", bunkerUri);
+                        Toast.MakeText(this, "Copied", ToastLength.Short)?.Show();
+                    }
+                    catch { }
+                })
+                .SetNegativeButton("Close", (s, e) => { })
+                .Create();
+
+            dialog.DismissEvent += (s, e) =>
+            {
+                try
+                {
+                    imageView.SetImageDrawable(null);
+                    if (!qrBitmap.IsRecycled) qrBitmap.Recycle();
+                }
+                catch { }
+            };
+
+            dialog.Show();
+            DialogHelper.ApplyThemeColors(dialog, this);
+        }
+
+        private void UpdateNip55LogSummary()
+        {
+            if (_nip55LogText == null) return;
+            try
+            {
+                var logs = Nip55LogStore.GetLogs(this);
+                if (logs.Count == 0)
+                {
+                    _nip55LogText.Text = "NIP-55 logs: no activity yet";
+                    try { _nip55LogDot?.SetBackgroundResource(Resource.Drawable.bg_stopped_dot); } catch { }
+                }
+                else
+                {
+                    var latest = logs[^1];
+                    _nip55LogText.Text = $"NIP-55 logs ({logs.Count}): {latest}";
+                    try { _nip55LogDot?.SetBackgroundResource(Resource.Drawable.bg_online_dot); } catch { }
+                }
+            }
+            catch { }
+        }
+
         private string ResolveBunkerClientDisplayName(string pk, BunkerClientStore store)
         {
             var name = store.GetName(pk);
@@ -2789,6 +3071,12 @@ namespace nokandro
                             }
                         }
 
+                        var permsTv = row.FindViewById<TextView>(Resource.Id.clientPermsText);
+                        if (permsTv != null)
+                        {
+                            permsTv.Text = FormatClientRowPermissionsSummary(store, pk);
+                        }
+
                         var infoLayout = row.FindViewById<LinearLayout>(Resource.Id.clientInfoLayout);
                         if (infoLayout != null)
                         {
@@ -2796,7 +3084,7 @@ namespace nokandro
                             infoLayout.Focusable = true;
                             var clientPk = pk;
                             var currentName = displayName;
-                            infoLayout.Click += (s, e) => ShowEditNcClientNameDialog(clientPk, currentName);
+                            infoLayout.Click += (s, e) => ShowNip46ClientDetailsDialog(clientPk, currentName, isNostrConnect: false);
                         }
 
                         var btn = row.FindViewById<View>(Resource.Id.clientRemoveBtn);
@@ -2850,9 +3138,10 @@ namespace nokandro
             if (relayPreview.Length > 56)
                 relayPreview = relayPreview[..56] + "...";
 
+            var permsSummary = Nip46Permissions.FormatCompactSummary(parsed.Perms);
             var message = string.IsNullOrEmpty(displayName)
-                ? $"Client: {shortPk}\nRelay: {relayPreview}\n\nConnect this app as a remote signer?"
-                : $"Client: {displayName}\n({shortPk})\nRelay: {relayPreview}\n\nConnect this app as a remote signer?";
+                ? $"Client: {shortPk}\nRelay: {relayPreview}\n{permsSummary}\n\nConnect this app as a remote signer?"
+                : $"Client: {displayName}\n({shortPk})\nRelay: {relayPreview}\n{permsSummary}\n\nConnect this app as a remote signer?";
 
             var dialog = DialogHelper.CreateBuilder(this)
                 .SetTitle("NostrConnect request")
@@ -3337,12 +3626,18 @@ namespace nokandro
                     }
                 }
 
+                var permsTv = row.FindViewById<TextView>(Resource.Id.clientPermsText);
+                if (permsTv != null)
+                {
+                    permsTv.Text = FormatClientRowPermissionsSummary(store, clientPk);
+                }
+
                 var infoLayout = row.FindViewById<LinearLayout>(Resource.Id.clientInfoLayout);
                 if (infoLayout != null)
                 {
                     infoLayout.Clickable = true;
                     infoLayout.Focusable = true;
-                    infoLayout.Click += (s, e) => ShowEditNcClientNameDialog(clientPk, currentName);
+                    infoLayout.Click += (s, e) => ShowNip46ClientDetailsDialog(clientPk, currentName, isNostrConnect: true);
                 }
 
                 var removeBtn = row.FindViewById<View>(Resource.Id.clientRemoveBtn);
@@ -3707,32 +4002,171 @@ namespace nokandro
             }
         }
 
-        private void ShowEditNcClientNameDialog(string clientPubkey, string currentName)
+        private static string FormatClientRowPermissionsSummary(BunkerClientStore store, string clientPubkey)
         {
+            var summary = Nip46Permissions.FormatCompactSummary(store.GetPermsString(clientPubkey));
+            var alwaysAllowed = store.GetAlwaysAllowedSensitiveKinds(clientPubkey);
+            if (alwaysAllowed.Count > 0)
+            {
+                var kindsText = string.Join(",", alwaysAllowed.OrderBy(k => k).Select(k => $"k{k}"));
+                summary += $" • Auto: {kindsText}";
+            }
+            return summary;
+        }
+
+        private void ShowNip46ClientDetailsDialog(string clientPubkey, string currentName, bool isNostrConnect)
+        {
+            var store = new BunkerClientStore(this);
+            var density = Resources?.DisplayMetrics?.Density ?? 2.0f;
+            var padH = (int)(18 * density);
+            var padV = (int)(10 * density);
+
+            var scroll = new ScrollView(this)
+            {
+                LayoutParameters = new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+            };
+
+            var root = new LinearLayout(this)
+            {
+                Orientation = Orientation.Vertical,
+                LayoutParameters = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+            };
+            root.SetPadding(padH, padV, padH, (int)(4 * density));
+            scroll.AddView(root);
+
+            // Client name section
+            var nameLabel = new TextView(this) { Text = "Client name", TextSize = 12f };
+            nameLabel.SetTypeface(Android.Graphics.Typeface.DefaultBold, Android.Graphics.TypefaceStyle.Bold);
+            try { nameLabel.SetTextColor(DialogHelper.OnSurfaceVariantColor(this)); } catch { }
+            root.AddView(nameLabel);
+
             var input = new EditText(this)
             {
                 Text = currentName,
                 Hint = "Client name"
             };
             input.SetSingleLine(true);
+            try { input.SetTextColor(DialogHelper.OnSurfaceColor(this)); } catch { }
+            root.AddView(input);
 
-            var editDialog = DialogHelper.CreateBuilder(this)
-                 .SetTitle("Edit client name")
-                 .SetMessage(clientPubkey[..Math.Min(12, clientPubkey.Length)] + "...")
-                 .SetView(input)
-                 .SetPositiveButton("Save", (sender, args) =>
-                 {
-                     var name = input.Text?.Trim() ?? "";
-                     SaveNcClientName(clientPubkey, name);
-                     try { new BunkerClientStore(this).SetName(clientPubkey, string.IsNullOrEmpty(name) ? null : name); } catch { }
-                     RefreshNostrConnectClientList(_lastNcPubkeys, _lastNcUris);
-                     RefreshBunkerAuthorizedList();
-                 })
-                 .SetNegativeButton("Cancel", (sender, args) => { })
-                 .Create();
+            // Connection metadata
+            var shortPk = clientPubkey.Length >= 20
+                ? clientPubkey[..10] + "..." + clientPubkey[^8..]
+                : clientPubkey;
+            var infoSb = new StringBuilder();
+            infoSb.AppendLine($"Type: {(isNostrConnect ? "nostrconnect://" : "bunker://")}");
+            infoSb.Append($"Pubkey: {shortPk}");
+            if (isNostrConnect)
+            {
+                var switchedRelays = store.GetSwitchedRelays(clientPubkey);
+                if (switchedRelays != null && switchedRelays.Length > 0)
+                {
+                    infoSb.AppendLine();
+                    infoSb.Append($"Switched relays: {string.Join(", ", switchedRelays)}");
+                }
+            }
+            var infoTv = new TextView(this)
+            {
+                Text = infoSb.ToString(),
+                TextSize = 11.5f
+            };
+            var infoLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+            {
+                TopMargin = (int)(6 * density)
+            };
+            infoTv.LayoutParameters = infoLp;
+            try { infoTv.SetTextColor(DialogHelper.OnSurfaceVariantColor(this)); } catch { }
+            root.AddView(infoTv);
 
-            editDialog.Show();
-            DialogHelper.ApplyThemeColors(editDialog, this);
+            // NIP-46 granted permissions section
+            var permsHeader = new TextView(this) { Text = "Granted NIP-46 permissions", TextSize = 12f };
+            permsHeader.SetTypeface(Android.Graphics.Typeface.DefaultBold, Android.Graphics.TypefaceStyle.Bold);
+            var permsHeaderLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+            {
+                TopMargin = (int)(14 * density),
+                BottomMargin = (int)(4 * density)
+            };
+            permsHeader.LayoutParameters = permsHeaderLp;
+            try { permsHeader.SetTextColor(DialogHelper.OnSurfaceVariantColor(this)); } catch { }
+            root.AddView(permsHeader);
+
+            var permsLines = Nip46Permissions.FormatDetailedLines(store.GetPermsString(clientPubkey));
+            var permsBox = new TextView(this)
+            {
+                Text = string.Join("\n", permsLines.Select(l => $"• {l}")),
+                TextSize = 12.5f
+            };
+            permsBox.SetBackgroundResource(Resource.Drawable.bg_code_box);
+            var boxPad = (int)(10 * density);
+            permsBox.SetPadding(boxPad, boxPad, boxPad, boxPad);
+            try { permsBox.SetTextColor(DialogHelper.OnSurfaceColor(this)); } catch { }
+            root.AddView(permsBox);
+
+            // Sensitive kinds always-allow toggles
+            var sensitiveHeader = new TextView(this) { Text = "Sensitive kinds auto-approve", TextSize = 12f };
+            sensitiveHeader.SetTypeface(Android.Graphics.Typeface.DefaultBold, Android.Graphics.TypefaceStyle.Bold);
+            var sensitiveHeaderLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+            {
+                TopMargin = (int)(14 * density),
+                BottomMargin = (int)(2 * density)
+            };
+            sensitiveHeader.LayoutParameters = sensitiveHeaderLp;
+            try { sensitiveHeader.SetTextColor(DialogHelper.OnSurfaceVariantColor(this)); } catch { }
+            root.AddView(sensitiveHeader);
+
+            var guardEnabled = _settingsRepo.Nip46ConfirmSensitiveKinds;
+            var sensitiveHint = new TextView(this)
+            {
+                Text = guardEnabled
+                    ? "Checked kinds are signed automatically for this client. Unchecked kinds ask for confirmation."
+                    : "Global sensitive kind confirmation is currently OFF (all kinds are signed automatically).",
+                TextSize = 11f
+            };
+            var hintLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+            {
+                BottomMargin = (int)(4 * density)
+            };
+            sensitiveHint.LayoutParameters = hintLp;
+            try { sensitiveHint.SetTextColor(DialogHelper.OnSurfaceVariantColor(this)); } catch { }
+            root.AddView(sensitiveHint);
+
+            var alwaysAllowed = store.GetAlwaysAllowedSensitiveKinds(clientPubkey);
+            var kindCheckBoxes = new Dictionary<int, CheckBox>();
+            foreach (var kind in Nip46SensitiveKindGuard.SensitiveKinds)
+            {
+                var cb = new CheckBox(this)
+                {
+                    Text = $"Always allow {Nip46SensitiveKindGuard.FormatKindTitle(kind)}",
+                    Checked = alwaysAllowed.Contains(kind)
+                };
+                try { cb.SetTextColor(DialogHelper.OnSurfaceColor(this)); } catch { }
+                kindCheckBoxes[kind] = cb;
+                root.AddView(cb);
+            }
+
+            var detailsDialog = DialogHelper.CreateBuilder(this)
+                .SetTitle("Client details")
+                .SetView(scroll)
+                .SetPositiveButton("Save", (sender, args) =>
+                {
+                    var name = input.Text?.Trim() ?? "";
+                    SaveNcClientName(clientPubkey, name);
+                    try { store.SetName(clientPubkey, string.IsNullOrEmpty(name) ? null : name); } catch { }
+
+                    var selectedKinds = kindCheckBoxes
+                        .Where(kv => kv.Value.Checked)
+                        .Select(kv => kv.Key)
+                        .ToList();
+                    try { store.SetAlwaysAllowedSensitiveKinds(clientPubkey, selectedKinds); } catch { }
+
+                    RefreshNostrConnectClientList(_lastNcPubkeys ?? [], _lastNcUris ?? []);
+                    RefreshBunkerAuthorizedList();
+                })
+                .SetNegativeButton("Cancel", (sender, args) => { })
+                .Create();
+
+            detailsDialog.Show();
+            DialogHelper.ApplyThemeColors(detailsDialog, this);
         }
 
         private string GetNcClientDisplayName(string clientPubkey)

@@ -16,6 +16,17 @@ namespace nokandro
             get { lock (_ncLock) { return _ncSessions.Count; } }
         }
 
+        public static void UpdateActiveNostrConnectSwitchRelays(string[] switchRelays)
+        {
+            lock (_ncLock)
+            {
+                foreach (var session in _ncSessions.Values)
+                {
+                    try { session.UpdateSwitchRelays(switchRelays); } catch { }
+                }
+            }
+        }
+
         private const string TAG = "BunkerService";
         private const int NOTIF_ID = 1002;
         private NostrBunker? _bunker;
@@ -161,6 +172,7 @@ namespace nokandro
             var bunkerOptions = CreateBunkerOptions(store);
             var savedClients = store.GetAuthorized().Concat(BunkerClientStore.LoadNostrConnectClientPubkeys(this)).Distinct().ToList();
             var bunkerRelays = SettingsRepository.ParseRelayList(relay);
+            try { new SettingsRepository(this).LastActiveBunkerRelays = string.Join(", ", bunkerRelays); } catch { }
             _bunker = new NostrBunker(privKey, bunkerRelays, secret, savedClients, bunkerOptions);
             CurrentBunkerInstance = _bunker;
             _bunker.OnLog += msg =>
@@ -252,12 +264,35 @@ namespace nokandro
 
                         var storedPerms = Nip46Permissions.Parse(connectUri.Perms);
                         var switchRelaysRaw = prefs?.GetString(SettingsRepository.PREF_NOSTRCONNECT_SWITCH_RELAYS, SettingsRepository.DEFAULT_NOSTRCONNECT_SWITCH_RELAYS) ?? SettingsRepository.DEFAULT_NOSTRCONNECT_SWITCH_RELAYS;
-                        var switchRelays = switchRelaysRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                        var switchRelays = SettingsRepository.ParseRelayList(switchRelaysRaw);
                         var relaysSwitched = store.IsRelaysSwitched(connectUri.ClientPubkey);
-                        var session = new NostrConnectSession(privKey, connectUri, preAuthenticated: true, storedPerms, switchRelays, relaysSwitched);
-                        session.OnRelaysSwitched += pk =>
+                        var savedSwitchedRelays = store.GetSwitchedRelays(connectUri.ClientPubkey);
+                        var effectiveSwitchRelays = (relaysSwitched && savedSwitchedRelays != null && savedSwitchedRelays.Length > 0)
+                            ? savedSwitchedRelays
+                            : switchRelays;
+                        var session = new NostrConnectSession(
+                            privKey,
+                            connectUri,
+                            preAuthenticated: true,
+                            storedPerms,
+                            effectiveSwitchRelays,
+                            relaysSwitched,
+                            approveSignEventAsync: (pk, kind, json, token) =>
+                                Nip46SensitiveKindGuard.RequestApprovalAsync(this, pk, kind, json, token, msg =>
+                                {
+                                    AddNcLog(pk, msg);
+                                    try
+                                    {
+                                        var b = new Intent("nokandro.ACTION_NC_LOG");
+                                        b.PutExtra("clientPubkey", pk);
+                                        b.PutExtra("message", msg);
+                                        LocalBroadcast.SendBroadcast(this, b);
+                                    }
+                                    catch { }
+                                }));
+                        session.OnRelaysSwitched += (pk, relays) =>
                         {
-                            try { store.SetRelaysSwitched(pk, true); } catch { }
+                            try { store.SetRelaysSwitched(pk, true, relays); } catch { }
                         };
                         session.OnLog += msg =>
                         {
@@ -342,16 +377,39 @@ namespace nokandro
                 var storedPerms = Nip46Permissions.Parse(connectUri.Perms);
                 var prefs = GetSharedPreferences("nokandro_prefs", FileCreationMode.Private);
                 var switchRelaysRaw = prefs?.GetString(SettingsRepository.PREF_NOSTRCONNECT_SWITCH_RELAYS, SettingsRepository.DEFAULT_NOSTRCONNECT_SWITCH_RELAYS) ?? SettingsRepository.DEFAULT_NOSTRCONNECT_SWITCH_RELAYS;
-                var switchRelays = switchRelaysRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                var switchRelays = SettingsRepository.ParseRelayList(switchRelaysRaw);
                 if (!preAuth)
                 {
                     try { store.SetRelaysSwitched(connectUri.ClientPubkey, false); } catch { }
                 }
                 var relaysSwitched = preAuth && store.IsRelaysSwitched(connectUri.ClientPubkey);
-                var session = new NostrConnectSession(privKey, connectUri, preAuth, storedPerms, switchRelays, relaysSwitched);
-                session.OnRelaysSwitched += pk =>
+                var savedSwitchedRelays = relaysSwitched ? store.GetSwitchedRelays(connectUri.ClientPubkey) : null;
+                var effectiveSwitchRelays = (savedSwitchedRelays != null && savedSwitchedRelays.Length > 0)
+                    ? savedSwitchedRelays
+                    : switchRelays;
+                var session = new NostrConnectSession(
+                    privKey,
+                    connectUri,
+                    preAuth,
+                    storedPerms,
+                    effectiveSwitchRelays,
+                    relaysSwitched,
+                    approveSignEventAsync: (pk, kind, json, token) =>
+                        Nip46SensitiveKindGuard.RequestApprovalAsync(this, pk, kind, json, token, msg =>
+                        {
+                            AddNcLog(pk, msg);
+                            try
+                            {
+                                var b = new Intent("nokandro.ACTION_NC_LOG");
+                                b.PutExtra("clientPubkey", pk);
+                                b.PutExtra("message", msg);
+                                LocalBroadcast.SendBroadcast(this, b);
+                            }
+                            catch { }
+                        }));
+                session.OnRelaysSwitched += (pk, relays) =>
                 {
-                    try { store.SetRelaysSwitched(pk, true); } catch { }
+                    try { store.SetRelaysSwitched(pk, true, relays); } catch { }
                 };
                 session.OnClientPaired += (pk, permsStr) =>
                 {
@@ -675,6 +733,18 @@ namespace nokandro
             GetPermissions = store.GetPermissions,
             SavePermissions = store.SetPermissions,
             SaveClientMetadata = store.SetClientMetadata,
+            ApproveSignEventAsync = (pk, kind, json, token) =>
+                Nip46SensitiveKindGuard.RequestApprovalAsync(this, pk, kind, json, token, msg =>
+                {
+                    AddBunkerLog(msg);
+                    try
+                    {
+                        var b = new Intent("nokandro.ACTION_BUNKER_LOG");
+                        b.PutExtra("message", msg);
+                        LocalBroadcast.SendBroadcast(this, b);
+                    }
+                    catch { }
+                }),
             OnClientPaired = (pk, perms, isNew) =>
             {
                 if (isNew)

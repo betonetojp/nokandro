@@ -79,6 +79,27 @@ namespace nokandro
                         });
                     }
                 }
+                else if (itemAction == "profile")
+                {
+                    var normPubkey = !string.IsNullOrEmpty(authorPubkey)
+                        ? NostrKeyDecoder.NormalizeHexPubkey(authorPubkey)
+                        : null;
+                    if (!string.IsNullOrEmpty(normPubkey))
+                    {
+                        try
+                        {
+                            var npub = NostrKeyDecoder.EncodeHexToNpub(normPubkey);
+                            if (!string.IsNullOrEmpty(npub))
+                            {
+                                var openUrl = $"https://nokakoi.com/app/{npub}";
+                                var openIntent = new Intent(Intent.ActionView, Android.Net.Uri.Parse(openUrl));
+                                openIntent.SetFlags(ActivityFlags.NewTask);
+                                context.StartActivity(openIntent);
+                            }
+                        }
+                        catch { }
+                    }
+                }
                 else
                 {
                     if (!string.IsNullOrEmpty(eventId))
@@ -515,6 +536,12 @@ namespace nokandro
             openFillIn.PutExtra("relay", effectiveRelay ?? "");
             openFillIn.PutExtra("kind", item.Kind > 0 ? item.Kind : 1);
             rv.SetOnClickFillInIntent(Resource.Id.timelineItemRow, openFillIn);
+
+            // Avatar tap -> open author profile in nokakoi
+            var profileFillIn = new Intent();
+            profileFillIn.PutExtra("itemAction", "profile");
+            profileFillIn.PutExtra("authorPubkey", item.Pubkey);
+            rv.SetOnClickFillInIntent(Resource.Id.timelineItemAvatar, profileFillIn);
 
             // Star tap -> react (+)
             var reactFillIn = new Intent();

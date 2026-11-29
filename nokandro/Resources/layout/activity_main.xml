@@ -619,6 +619,16 @@
 							android:textSize="13sp" />
 					</com.google.android.material.textfield.TextInputLayout>
 
+					<TextView
+						android:id="@+id/bunkerRelayHelperText"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:text="Edit while Bunker is stopped. Turning Bunker off/on keeps paired clients unless all previous relays are removed."
+						android:textSize="11sp"
+						android:textColor="@color/on_surface_variant"
+						android:layout_marginTop="2dp"
+						android:layout_marginBottom="@dimen/spacing_xs" />
+
 					<LinearLayout
 						android:layout_width="match_parent"
 						android:layout_height="wrap_content"
@@ -649,6 +659,35 @@
 							android:text="Auto start bunker on device boot" />
 						<Switch
 							android:id="@+id/bunkerAutoStartSwitch"
+							android:layout_width="wrap_content"
+							android:layout_height="wrap_content" />
+					</LinearLayout>
+
+					<LinearLayout
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:orientation="horizontal"
+						android:gravity="center_vertical"
+						android:minHeight="@dimen/row_min_height">
+						<LinearLayout
+							android:layout_width="0dp"
+							android:layout_height="wrap_content"
+							android:layout_weight="1"
+							android:orientation="vertical"
+							android:paddingEnd="@dimen/spacing_sm">
+							<TextView
+								android:layout_width="match_parent"
+								android:layout_height="wrap_content"
+								android:text="Confirm sensitive kinds" />
+							<TextView
+								android:layout_width="match_parent"
+								android:layout_height="wrap_content"
+								android:text="Ask before signing kind 0 (Profile), 3 (Follows), 10000 (Mute), 10002 (Relays)"
+								android:textSize="11sp"
+								android:textColor="@color/on_surface_variant" />
+						</LinearLayout>
+						<Switch
+							android:id="@+id/nip46ConfirmSensitiveSwitch"
 							android:layout_width="wrap_content"
 							android:layout_height="wrap_content" />
 					</LinearLayout>
@@ -699,15 +738,32 @@
 								style="@style/AppButtonText"
 								android:layout_width="wrap_content"
 								android:layout_height="wrap_content"
-								android:text="Copy bunker URI" />
+								android:minWidth="0dp"
+								android:paddingStart="10dp"
+								android:paddingEnd="10dp"
+								android:text="Copy URI" />
+
+							<com.google.android.material.button.MaterialButton
+								android:id="@+id/bunkerShowQrBtn"
+								style="@style/AppButtonText"
+								android:layout_width="wrap_content"
+								android:layout_height="wrap_content"
+								android:minWidth="0dp"
+								android:paddingStart="10dp"
+								android:paddingEnd="10dp"
+								android:text="Show QR"
+								android:layout_marginStart="4dp" />
 
 							<com.google.android.material.button.MaterialButton
 								android:id="@+id/bunkerResetSecretBtn"
 								style="@style/AppButtonText"
 								android:layout_width="wrap_content"
 								android:layout_height="wrap_content"
+								android:minWidth="0dp"
+								android:paddingStart="10dp"
+								android:paddingEnd="10dp"
 								android:text="Reset Secret"
-								android:layout_marginStart="@dimen/spacing_sm" />
+								android:layout_marginStart="4dp" />
 						</LinearLayout>
 
 						<LinearLayout
@@ -783,7 +839,7 @@
 						android:layout_height="wrap_content"
 						android:hint="Switch relays (comma separated)"
 						app:startIconDrawable="@drawable/ic_globe"
-						android:layout_marginBottom="@dimen/spacing_sm">
+						android:layout_marginBottom="2dp">
 						<com.google.android.material.textfield.TextInputEditText
 							android:id="@+id/ncSwitchRelaysEdit"
 							android:layout_width="match_parent"
@@ -793,6 +849,15 @@
 							android:singleLine="true"
 							android:textSize="13sp" />
 					</com.google.android.material.textfield.TextInputLayout>
+
+					<TextView
+						android:id="@+id/ncSwitchRelaysHelperText"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:text="Applied to new connections and future switch_relays requests. Active switched sessions keep their current relays."
+						android:textSize="11sp"
+						android:textColor="@color/on_surface_variant"
+						android:layout_marginBottom="@dimen/spacing_sm" />
 
 					<TextView
 						android:layout_width="wrap_content"
@@ -891,6 +956,40 @@
 					android:layout_height="wrap_content"
 					android:layout_marginBottom="@dimen/spacing_md"
 					android:elevation="@dimen/card_elevation">
+
+					<LinearLayout
+						android:id="@+id/nip55LogContainer"
+						android:layout_width="wrap_content"
+						android:layout_height="wrap_content"
+						android:orientation="horizontal"
+						android:gravity="center_vertical"
+						android:paddingStart="8dp"
+						android:paddingEnd="10dp"
+						android:paddingTop="3dp"
+						android:paddingBottom="3dp"
+						android:layout_marginBottom="@dimen/spacing_sm"
+						android:background="@drawable/bg_status_chip"
+						android:clickable="true"
+						android:focusable="true">
+
+						<View
+							android:id="@+id/nip55LogDot"
+							android:layout_width="7dp"
+							android:layout_height="7dp"
+							android:layout_marginEnd="6dp"
+							android:background="@drawable/bg_stopped_dot" />
+
+						<TextView
+							android:id="@+id/nip55LogText"
+							android:layout_width="wrap_content"
+							android:layout_height="wrap_content"
+							android:text="NIP-55 logs: 0"
+							android:textSize="11.5sp"
+							android:fontFamily="sans-serif-medium"
+							android:textColor="@color/on_surface_variant"
+							android:singleLine="true"
+							android:ellipsize="end" />
+					</LinearLayout>
 
 					<LinearLayout
 						android:id="@+id/nip55ClientList"
