@@ -363,3 +363,13 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# APK extraction leftovers (repo root only)
+/AndroidManifest.xml
+/classes.jar
+/R.txt
+/public.txt
+/proguard.txt
+/res/
+/Resources/
+/META-INF/
+/androidx/
