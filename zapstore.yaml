@@ -1,0 +1,57 @@
+# Zapstore configuration for nokandro (zsp v2)
+# Docs: https://zapstore.dev / https://github.com/zapstore/zsp
+# See ZAPSTORE.md for publishing instructions.
+
+repository: https://github.com/betonetojp/nokandro
+
+# Match the signed release APK on GitHub Releases (e.g., nokandro-v0.33.0.apk)
+match: '^nokandro-v.*\.apk$'
+
+# Uncomment to publish a local APK instead of fetching from GitHub Releases:
+# release_source: ./release/nokandro-v0.33.0.apk
+
+name: nokandro
+summary: Nostr TTS reader, Now Playing broadcaster, and NIP-46/NIP-55 remote signer
+description: |
+  nokandro is a lightweight Android app for Nostr that combines real-time Text-to-Speech (TTS) reading, "Now Playing" music status broadcasting, home screen widgets, and both NIP-46 (Bunker / nostrconnect) and NIP-55 Android remote signing.
+
+  ### Key Features
+  - **NIP-46 Remote Signer**: Supports `bunker://` and `nostrconnect://` sessions with multi-relay support, QR code pairing, sensitive kind approval prompts, and activity history.
+  - **NIP-55 Signer**: Handles `nostrsigner:` intents and ContentProvider signing with per-app permission management and signing log history.
+  - **Text-to-Speech (TTS)**: Reads incoming posts and reactions in real time with follow/mute filtering, custom voices, speech rate control, and off timer.
+  - **Now Playing**: Publishes currently playing music from media notifications as Nostr status events (`kind: 30315`).
+  - **Home Screen Widgets & Quick Settings Tiles**: Includes Quick Post, Live Note, and scrollable Timeline widgets plus Quick Settings tiles and Tasker broadcast support.
+  - **Secure Key Storage**: Stores `nsec` locally encrypted with Android Keystore / Jetpack Security.
+
+license: MIT
+website: https://nokakoi.com
+icon: ./assets/icon-512.png
+
+# Add phone screenshots (local paths or URLs) to showcase the app on Zapstore:
+# images:
+#   - ./assets/screenshot-main.png
+#   - ./assets/screenshot-signer.png
+
+tags:
+  - nostr
+  - signer
+  - nip-46
+  - nip-55
+  - bunker
+  - tts
+
+supported_nips:
+  - "01"
+  - "04"
+  - "19"
+  - "25"
+  - "36"
+  - "38"
+  - "44"
+  - "46"
+  - "51"
+  - "55"
+  - "65"
+
+metadata_sources:
+  - github

@@ -373,3 +373,6 @@ FodyWeavers.xsd
 /Resources/
 /META-INF/
 /androidx/
+
+# Local environment secrets (e.g., zsp SIGN_WITH)
+.env
