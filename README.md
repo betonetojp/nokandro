@@ -41,7 +41,7 @@ Package name: `com.nokakoi.nokandro`
 
 - **GitHub Releases**: Download the latest signed APK from [GitHub Releases](https://github.com/betonetojp/nokandro/releases).
 - **Obtainium**: Track and update directly from GitHub Releases — [Add to Obtainium (1-tap)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.nokakoi.nokandro%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fbetonetojp%2Fnokandro%22%2C%22author%22%3A%22betonetojp%22%2C%22name%22%3A%22nokandro%22%7D) or manually add `https://github.com/betonetojp/nokandro`.
-- **Zapstore**: Install and auto-update via [Zapstore](https://zapstore.dev/apps/com.nokakoi.nokandro) (package ID: `com.nokakoi.nokandro`; maintainer notes in [`ZAPSTORE.md`](ZAPSTORE.md)).
+- **Zapstore**: Install and auto-update via [Zapstore](https://zapstore.dev/apps/com.nokakoi.nokandro) (package ID: `com.nokakoi.nokandro`).
 
 ### First Launch Steps
 
@@ -233,7 +233,7 @@ When installing an update directly from within nokandro for the first time, Andr
 
 - **GitHub Releases**: [GitHub Releases](https://github.com/betonetojp/nokandro/releases) から最新の署名済み APK をダウンロード。
 - **Obtainium**: GitHub Releases から直接アップデート管理できます — [Obtainium にワンタップ追加](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.nokakoi.nokandro%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fbetonetojp%2Fnokandro%22%2C%22author%22%3A%22betonetojp%22%2C%22name%22%3A%22nokandro%22%7D)（手動の場合は `https://github.com/betonetojp/nokandro` を追加）。
-- **Zapstore**: [Zapstore](https://zapstore.dev/apps/com.nokakoi.nokandro) からインストール・自動更新できます（パッケージ名: `com.nokakoi.nokandro`、公開・運用メモは [`ZAPSTORE.md`](ZAPSTORE.md) を参照）。
+- **Zapstore**: [Zapstore](https://zapstore.dev/apps/com.nokakoi.nokandro) からインストール・自動更新できます（パッケージ名: `com.nokakoi.nokandro`）。
 
 ### 初回起動手順
 
