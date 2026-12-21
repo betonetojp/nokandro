@@ -27,10 +27,13 @@ license: MIT
 website: https://nokakoi.com
 icon: ./assets/icon-512.png
 
-# Add phone screenshots (local paths or URLs) to showcase the app on Zapstore:
-# images:
-#   - ./assets/screenshot-main.png
-#   - ./assets/screenshot-signer.png
+images:
+  - ./assets/screenshot-1-main.png
+  - ./assets/screenshot-2-bunker.png
+  - ./assets/screenshot-3-nip55.png
+  - ./assets/screenshot-4-widgets.png
+  - ./assets/screenshot-5-nostrconnect.png
+  - ./assets/screenshot-6-client-details.png
 
 tags:
   - nostr
