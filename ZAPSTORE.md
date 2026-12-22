@@ -48,6 +48,28 @@ zsp
 
 ---
 
+## 本番署名ビルド（v3 Signing Lineage）
+
+`v0.33.1` 以降、`nokandro` は Android の **APK Signature Scheme v3 Signing Lineage** を用いて本番用証明書（`CN=nokandro`）へ移行しています。旧 `debug.keystore` との継承情報を含めることで、既存ユーザーもアンインストール不要で上書き更新できます。
+
+- **本番用 Keystore**: `%USERPROFILE%\.nokandro-keys\nokandro-release.jks`（alias: `nokandro`）
+- **Signing Lineage**: `%USERPROFILE%\.nokandro-keys\signing-lineage`
+- **旧 Keystore（Android 7〜8 互換用）**: `%LOCALAPPDATA%\Xamarin\Mono for Android\debug.keystore`
+
+※ 上記のファイルおよびパスワードはリポジトリ外で管理し、必ず安全な場所へバックアップしてください。
+
+### リリース APK の作成手順
+
+```powershell
+.\scripts\build-release.ps1
+```
+
+`nokandro.csproj` のバージョンを読み取り、`dotnet build -c Release` → `zipalign` → `apksigner sign --lineage` → `apksigner verify` → `zsp utils extract-apk` 検証まで自動実行し、`release\nokandro-vX.Y.Z.apk` と `release\nokandro-vX.Y.Z.sha256` を出力します（ビルド済みなら `-SkipBuild` を付けて署名のみ再実行できます）。
+
+> **初回移行時**: 本番署名版（`v0.33.1`）を GitHub Releases に公開したあと、リポジトリルートで `zsp` を 1 回実行し、新しい本番証明書に対する C1 Proof を発行・更新してください。
+
+---
+
 ## 新バージョンの継続公開手順
 
 ### 通常フロー（自動更新・設定済み）
