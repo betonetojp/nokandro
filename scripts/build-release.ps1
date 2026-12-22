@@ -26,11 +26,17 @@ Write-Host "Building nokandro v$versionName (versionCode $versionCode)" -Foregro
 
 # Ensure Java (OpenJDK) is on PATH for apksigner
 if (-not (Get-Command java -ErrorAction SilentlyContinue)) {
-    $jdkBin = Get-ChildItem -Path @(
-        "C:\Program Files\Android\openjdk\*\bin",
-        "C:\Program Files\Microsoft\jdk-*\bin",
-        "C:\Program Files\Eclipse Adoptium\jdk-*\bin"
-    ) -Filter "java.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+    $jdkCandidates = @(
+        "C:\Program Files\Android\openjdk\*\bin\java.exe",
+        "C:\Program Files\Microsoft\jdk-*\bin\java.exe",
+        "C:\Program Files\Eclipse Adoptium\jdk-*\bin\java.exe",
+        "C:\Program Files\Java\*\bin\java.exe",
+        "C:\Program Files\Android\Android Studio\jbr\bin\java.exe"
+    )
+    if (-not [string]::IsNullOrWhiteSpace($env:JAVA_HOME)) {
+        $jdkCandidates = @((Join-Path $env:JAVA_HOME "bin\java.exe")) + $jdkCandidates
+    }
+    $jdkBin = Get-ChildItem -Path $jdkCandidates -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
     if ($null -eq $jdkBin) {
         Write-Error "java.exe not found. Install OpenJDK or add its bin directory to PATH."
         exit 1
