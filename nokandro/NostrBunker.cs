@@ -11,24 +11,31 @@ namespace nokandro
     public sealed class NostrBunker
     {
         private const string TAG = "NostrBunker";
-        public static readonly string[] DefaultRelays = ["wss://ephemeral.snowflare.cc/", "wss://yabu.me/"];
+        public static readonly string[] DefaultRelays = ["wss://ephemeral.snowflare.cc/", "wss://relay.nip46.com/", "wss://nrs.primal.net/"];
 
         private readonly List<NostrWebSocketClient> _wsClients = [];
         private CancellationTokenSource? _cts;
-        private readonly byte[] _privKey;
-        private readonly string _pubkeyHex;
+        private readonly byte[] _userPrivKey;
+        private readonly string _userPubkeyHex;
+        private readonly byte[] _transportPrivKey;
+        private readonly string _transportPubkeyHex;
+        private readonly bool _usesSeparatedTransportKey;
         private readonly string[] _relays;
         private string _secret;
         private readonly Nip46Handler _handler;
+        private readonly Nip46Handler? _legacyHandler;
         private readonly object _authLock = new();
         private readonly HashSet<string> _authorizedClients;
+        private readonly HashSet<string> _legacyAuthorizedClients;
         private readonly BunkerOptions? _options;
-        private readonly HashSet<string> _processedEventIds = new();
+        private readonly Nip46EventDeduplicator _eventDeduplicator;
 
         public bool IsRunning { get; private set; }
         private int _connectedCount;
         public int ConnectedClientCount => _connectedCount;
-        public string BunkerUri => Nip46Json.BuildBunkerUri(_pubkeyHex, _relays, _secret);
+        public string BunkerUri => Nip46Json.BuildBunkerUri(_transportPubkeyHex, _relays, _secret);
+        public string TransportPubkeyHex => _transportPubkeyHex;
+        public bool UsesSeparatedTransportKey => _usesSeparatedTransportKey;
         public string[] Relays => [.. _relays];
         public string CurrentSecret => _secret;
 
@@ -57,7 +64,13 @@ namespace nokandro
 
         public IReadOnlyCollection<string> GetAuthorizedClientPubkeys()
         {
-            lock (_authLock) { return [.. _authorizedClients]; }
+            lock (_authLock)
+            {
+                if (_legacyAuthorizedClients.Count == 0) return [.. _authorizedClients];
+                var combined = new HashSet<string>(_authorizedClients, StringComparer.OrdinalIgnoreCase);
+                combined.UnionWith(_legacyAuthorizedClients);
+                return [.. combined];
+            }
         }
 
         public void AddAuthorizedClient(string pubkey, Nip46Permissions? perms = null)
@@ -73,8 +86,15 @@ namespace nokandro
         public void RemoveAuthorizedClient(string pubkey)
         {
             if (string.IsNullOrEmpty(pubkey)) return;
-            lock (_authLock) { _authorizedClients.Remove(pubkey); }
-            if (_handler.DisconnectClient(pubkey))
+            lock (_authLock)
+            {
+                _authorizedClients.Remove(pubkey);
+                _legacyAuthorizedClients.Remove(pubkey);
+            }
+            var removed = _handler.DisconnectClient(pubkey);
+            if (_legacyHandler != null && _legacyHandler.DisconnectClient(pubkey))
+                removed = true;
+            if (removed)
                 _connectedCount = Math.Max(0, _connectedCount - 1);
             Log($"Authorized client removed: {pubkey[..Math.Min(12, pubkey.Length)]}...");
         }
@@ -96,7 +116,7 @@ namespace nokandro
 
         public NostrBunker(byte[] privKey, string[] relays, string? secret = null, IEnumerable<string>? authorizedClients = null, BunkerOptions? options = null)
         {
-            _privKey = privKey;
+            _userPrivKey = privKey;
             _options = options;
 
             var parsedRelays = new List<string>();
@@ -119,10 +139,33 @@ namespace nokandro
                 : [];
 
             var pubBytes = NostrCrypto.GetPublicKey(privKey);
-            _pubkeyHex = BitConverter.ToString(pubBytes).Replace("-", "").ToLowerInvariant();
+            _userPubkeyHex = BitConverter.ToString(pubBytes).Replace("-", "").ToLowerInvariant();
+
+            if (options?.TransportPrivKey != null && options.TransportPrivKey.Length == 32)
+            {
+                _transportPrivKey = options.TransportPrivKey;
+                _transportPubkeyHex = Nip46Json.BytesToHex(NostrCrypto.GetPublicKey(options.TransportPrivKey));
+            }
+            else
+            {
+                _transportPrivKey = _userPrivKey;
+                _transportPubkeyHex = _userPubkeyHex;
+            }
+            _usesSeparatedTransportKey = !string.Equals(_transportPubkeyHex, _userPubkeyHex, StringComparison.OrdinalIgnoreCase);
+
+            _legacyAuthorizedClients = (_usesSeparatedTransportKey && options?.LegacyAuthorizedClients != null)
+                ? new HashSet<string>(options.LegacyAuthorizedClients.Where(pk => !string.IsNullOrWhiteSpace(pk)), StringComparer.OrdinalIgnoreCase)
+                : [];
 
             _secret = !string.IsNullOrEmpty(secret) ? secret : GenerateSecret();
-            _handler = new Nip46Handler(_privKey, _pubkeyHex, _relays, approveSignEventAsync: _options?.ApproveSignEventAsync);
+            _eventDeduplicator = options?.EventDeduplicator ?? new Nip46EventDeduplicator(1000);
+            _handler = new Nip46Handler(
+                _userPrivKey,
+                _userPubkeyHex,
+                _relays,
+                approveSignEventAsync: _options?.ApproveSignEventAsync,
+                transportPrivKey: _transportPrivKey,
+                transportPubkeyHex: _transportPubkeyHex);
             _handler.OnActivity += (pk, summary) => OnActivity?.Invoke(pk, summary);
 
             foreach (var pk in _authorizedClients)
@@ -131,6 +174,23 @@ namespace nokandro
                 var perms = _options?.GetPermissions?.Invoke(pk);
                 if (perms != null)
                     _handler.SetPermissions(pk, perms);
+            }
+
+            if (_usesSeparatedTransportKey && _legacyAuthorizedClients.Count > 0)
+            {
+                _legacyHandler = new Nip46Handler(
+                    _userPrivKey,
+                    _userPubkeyHex,
+                    _relays,
+                    approveSignEventAsync: _options?.ApproveSignEventAsync);
+                _legacyHandler.OnActivity += (pk, summary) => OnActivity?.Invoke(pk, summary);
+                foreach (var pk in _legacyAuthorizedClients)
+                {
+                    _legacyHandler.MarkConnected(pk);
+                    var perms = _options?.GetPermissions?.Invoke(pk);
+                    if (perms != null)
+                        _legacyHandler.SetPermissions(pk, perms);
+                }
             }
         }
 
@@ -155,6 +215,7 @@ namespace nokandro
             try { _cts?.Cancel(); } catch { }
             StopAllClients();
             _handler.DisconnectAll();
+            _legacyHandler?.DisconnectAll();
             _connectedCount = 0;
         }
 
@@ -174,9 +235,16 @@ namespace nokandro
 
         private async Task RunAsync(CancellationToken ct)
         {
-            Log(_relays.Length == 1
-                ? $"Bunker starting ({_relays[0]})..."
-                : $"Bunker starting ({_relays.Length} relays)...");
+            var relayDesc = _relays.Length == 1 ? _relays[0] : $"{_relays.Length} relays";
+            if (_usesSeparatedTransportKey)
+            {
+                var legacySuffix = _legacyHandler != null ? $", legacy fallback: {_legacyAuthorizedClients.Count}" : "";
+                Log($"Bunker starting ({relayDesc}, separated transport: {_transportPubkeyHex[..12]}...{legacySuffix})...");
+            }
+            else
+            {
+                Log($"Bunker starting ({relayDesc})...");
+            }
 
             StopAllClients();
             var created = new List<NostrWebSocketClient>(_relays.Length);
@@ -198,7 +266,10 @@ namespace nokandro
                         Log(_relays.Length == 1 ? "Connected to relay" : $"Connected to {r}");
                         var subId = _relays.Length == 1 ? "bunker" : "bunker_" + r.GetHashCode().ToString("x");
                         var since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
-                        var reqJson = $"[\"REQ\",\"{subId}\",{{\"kinds\":[24133],\"#p\":[\"{_pubkeyHex}\"],\"since\":{since}}}]";
+                        var pFilter = _legacyHandler != null
+                            ? $"[\"{_transportPubkeyHex}\",\"{_userPubkeyHex}\"]"
+                            : $"[\"{_transportPubkeyHex}\"]";
+                        var reqJson = $"[\"REQ\",\"{subId}\",{{\"kinds\":[24133],\"#p\":{pFilter},\"since\":{since}}}]";
                         await client.SendTextAsync(reqJson, ct);
                         Log(_relays.Length == 1 ? "Subscribed (kind:24133)" : $"Subscribed (kind:24133) on {r}");
                     }
@@ -274,22 +345,39 @@ namespace nokandro
             var ev = root[2];
             if (!ev.TryGetProperty("kind", out var kEl) || kEl.GetInt32() != 24133) return;
 
-            if (ev.TryGetProperty("id", out var evIdEl))
-            {
-                var evId = evIdEl.GetString();
-                if (!string.IsNullOrEmpty(evId))
-                {
-                    lock (_processedEventIds)
-                    {
-                        if (!_processedEventIds.Add(evId)) return;
-                        if (_processedEventIds.Count > 1000) _processedEventIds.Clear();
-                    }
-                }
-            }
-
             if (!ev.TryGetProperty("pubkey", out var pkEl)) return;
             var senderPubkey = pkEl.GetString();
             if (string.IsNullOrEmpty(senderPubkey)) return;
+
+            if (_options?.ShouldIgnoreClient?.Invoke(senderPubkey) == true)
+                return;
+
+            Nip46Handler targetHandler;
+            Func<string, JsonElement, string> connectHandler;
+            if (EventTargetsPubkey(ev, _transportPubkeyHex))
+            {
+                targetHandler = _handler;
+                connectHandler = HandleConnect;
+            }
+            else if (_legacyHandler != null && EventTargetsPubkey(ev, _userPubkeyHex))
+            {
+                // Stay completely silent for unknown clients on user pubkey (avoids interfering with Amber/Clave).
+                if (!IsKnownLegacyClient(senderPubkey))
+                    return;
+                targetHandler = _legacyHandler;
+                connectHandler = HandleLegacyConnect;
+            }
+            else
+            {
+                return;
+            }
+
+            if (ev.TryGetProperty("id", out var evIdEl))
+            {
+                var evId = evIdEl.GetString();
+                if (!string.IsNullOrEmpty(evId) && !_eventDeduplicator.TryMarkProcessed(evId))
+                    return;
+            }
 
             if (!ev.TryGetProperty("content", out var contentEl)) return;
             var encryptedContent = contentEl.GetString();
@@ -297,12 +385,12 @@ namespace nokandro
 
             try
             {
-                var (sent, method, ok, err) = await _handler.ProcessRequestAsync(
+                var (sent, method, ok, err) = await targetHandler.ProcessRequestAsync(
                     senderPubkey,
                     encryptedContent,
                     SendTextAsync,
                     ct,
-                    HandleConnect);
+                    connectHandler);
 
                 Log($"{method} → {(ok ? "OK" : "ERR: " + err)}");
                 if (!sent) Log($"Failed to send {method} response (WebSocket not open)");
@@ -311,6 +399,67 @@ namespace nokandro
             {
                 Log($"NIP-46 request failed: {ex.Message}");
             }
+        }
+
+        private static bool EventTargetsPubkey(JsonElement ev, string pubkeyHex)
+        {
+            if (!ev.TryGetProperty("tags", out var tags) || tags.ValueKind != JsonValueKind.Array)
+                return false;
+            foreach (var tag in tags.EnumerateArray())
+            {
+                if (tag.ValueKind == JsonValueKind.Array
+                    && tag.GetArrayLength() >= 2
+                    && tag[0].ValueKind == JsonValueKind.String
+                    && tag[0].GetString() == "p"
+                    && tag[1].ValueKind == JsonValueKind.String
+                    && string.Equals(tag[1].GetString(), pubkeyHex, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool IsKnownLegacyClient(string senderPubkey)
+        {
+            lock (_authLock)
+            {
+                return _legacyAuthorizedClients.Contains(senderPubkey);
+            }
+        }
+
+        private string HandleLegacyConnect(string senderPubkey, JsonElement paramsArr)
+        {
+            if (!IsKnownLegacyClient(senderPubkey))
+                throw new UnauthorizedAccessException("client not connected");
+
+            Log($"Legacy client reconnecting: {senderPubkey[..Math.Min(12, senderPubkey.Length)]}...");
+
+            var permsStr = Nip46Permissions.ExtractPermsString(paramsArr);
+            var connectPerms = Nip46Permissions.Parse(permsStr);
+            var storedPerms = _options?.GetPermissions?.Invoke(senderPubkey);
+            var perms = connectPerms ?? storedPerms;
+            if (connectPerms != null)
+            {
+                _options?.SavePermissions?.Invoke(senderPubkey, permsStr);
+            }
+            _legacyHandler?.SetPermissions(senderPubkey, perms ?? storedPerms);
+
+            var clientMeta = Nip46ClientMetadata.FromConnectParams(paramsArr);
+            if (clientMeta != null)
+            {
+                _options?.SaveClientMetadata?.Invoke(senderPubkey, clientMeta);
+            }
+
+            if (_legacyHandler != null && !_legacyHandler.IsClientConnected(senderPubkey))
+                _connectedCount++;
+            _legacyHandler?.MarkConnected(senderPubkey);
+
+            _options?.OnClientPaired?.Invoke(senderPubkey, permsStr, false);
+            OnClientReconnected?.Invoke(senderPubkey);
+
+            Log($"Legacy client connected: {senderPubkey[..Math.Min(12, senderPubkey.Length)]}... (total: {_connectedCount})");
+            return "ack";
         }
 
         private string HandleConnect(string senderPubkey, JsonElement paramsArr)
@@ -405,8 +554,20 @@ namespace nokandro
         public void DisconnectAllClients()
         {
             _handler.DisconnectAll();
+            _legacyHandler?.DisconnectAll();
             _connectedCount = 0;
             Log("All clients disconnected");
+        }
+
+        public void ReconnectAll(string reason = "network change")
+        {
+            if (!IsRunning) return;
+            List<NostrWebSocketClient> clients;
+            lock (_wsClients) { clients = [.. _wsClients]; }
+            foreach (var client in clients)
+            {
+                try { client.ReconnectNow(reason); } catch { }
+            }
         }
 
         private void Log(string msg)

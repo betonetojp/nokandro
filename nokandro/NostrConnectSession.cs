@@ -138,15 +138,18 @@ namespace nokandro
     public sealed class NostrConnectSession
     {
         private const string TAG = "NostrConnectSession";
-        private readonly byte[] _privKey;
-        private readonly string _signerPubkeyHex;
+        private readonly byte[] _userPrivKey;
+        private readonly string _userPubkeyHex;
+        private readonly byte[] _transportPrivKey;
+        private readonly string _transportPubkeyHex;
         private volatile string[]? _switchRelays;
         private readonly NostrConnectUri _connectUri;
         private readonly Nip46Handler _handler;
         private CancellationTokenSource? _cts;
         private readonly List<NostrWebSocketClient> _wsClients = [];
         private readonly HashSet<string> _connectAckSentRelays = new(StringComparer.OrdinalIgnoreCase);
-        private readonly HashSet<string> _processedEventIds = new();
+        private readonly Nip46EventDeduplicator _eventDeduplicator;
+        private int _clientPairedNotified;
         private bool _clientAuthenticated;
         private readonly bool _preAuthenticated;
         private volatile bool _relaysSwitched;
@@ -157,6 +160,7 @@ namespace nokandro
         public bool IsRunning { get; private set; }
         public bool IsRelaysSwitched => _relaysSwitched;
         public string ClientPubkey => _connectUri.ClientPubkey;
+        public string TransportPubkeyHex => _transportPubkeyHex;
         public string[] Relays => _connectUri.Relays;
         public string RawUri => _connectUri.RawUri;
 
@@ -204,17 +208,37 @@ namespace nokandro
             Nip46Permissions? initialPerms = null,
             IEnumerable<string>? switchRelays = null,
             bool relaysSwitched = false,
-            Func<string, int, string, CancellationToken, Task<(bool approved, string? reason)>>? approveSignEventAsync = null)
+            Func<string, int, string, CancellationToken, Task<(bool approved, string? reason)>>? approveSignEventAsync = null,
+            Nip46EventDeduplicator? eventDeduplicator = null,
+            byte[]? transportPrivKey = null)
         {
-            _privKey = privKey;
+            _userPrivKey = privKey;
             _connectUri = connectUri;
             _switchRelays = switchRelays?.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToArray();
             _clientAuthenticated = preAuthenticated;
             _preAuthenticated = preAuthenticated;
             _relaysSwitched = relaysSwitched && _switchRelays != null && _switchRelays.Length > 0;
+            _eventDeduplicator = eventDeduplicator ?? new Nip46EventDeduplicator(1000);
             var pubBytes = NostrCrypto.GetPublicKey(privKey);
-            _signerPubkeyHex = BitConverter.ToString(pubBytes).Replace("-", "").ToLowerInvariant();
-            _handler = new Nip46Handler(_privKey, _signerPubkeyHex, _connectUri.Relays, _switchRelays, approveSignEventAsync);
+            _userPubkeyHex = BitConverter.ToString(pubBytes).Replace("-", "").ToLowerInvariant();
+            if (transportPrivKey != null && transportPrivKey.Length == 32)
+            {
+                _transportPrivKey = transportPrivKey;
+                _transportPubkeyHex = Nip46Json.BytesToHex(NostrCrypto.GetPublicKey(transportPrivKey));
+            }
+            else
+            {
+                _transportPrivKey = _userPrivKey;
+                _transportPubkeyHex = _userPubkeyHex;
+            }
+            _handler = new Nip46Handler(
+                _userPrivKey,
+                _userPubkeyHex,
+                _connectUri.Relays,
+                _switchRelays,
+                approveSignEventAsync,
+                transportPrivKey: _transportPrivKey,
+                transportPubkeyHex: _transportPubkeyHex);
             _handler.OnActivity += (pk, summary) => OnActivity?.Invoke(pk, summary);
             var perms = initialPerms ?? Nip46Permissions.Parse(_connectUri.Perms);
             if (preAuthenticated)
@@ -262,6 +286,7 @@ namespace nokandro
             {
                 _wsClients.Clear();
                 _connectAckSentRelays.Clear();
+                Interlocked.Exchange(ref _clientPairedNotified, 0);
                 _initialConnectResponseEvent = null;
                 var cToken = _cts.Token;
                 foreach (var relay in targetRelays)
@@ -292,7 +317,7 @@ namespace nokandro
                     Log($"Connected to {r}");
                     var subId = "nc_" + r.GetHashCode().ToString("x");
                     var since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
-                    var reqJson = $"[\"REQ\",\"{subId}\",{{\"kinds\":[24133],\"authors\":[\"{_connectUri.ClientPubkey}\"],\"#p\":[\"{_signerPubkeyHex}\"],\"since\":{since}}}]";
+                    var reqJson = $"[\"REQ\",\"{subId}\",{{\"kinds\":[24133],\"authors\":[\"{_connectUri.ClientPubkey}\"],\"#p\":[\"{_transportPubkeyHex}\"],\"since\":{since}}}]";
                     await SendTextAsync(client, reqJson, cToken);
 
                     bool shouldSendAck = false;
@@ -303,13 +328,24 @@ namespace nokandro
                     }
                     if (shouldSendAck)
                     {
-                        await SendConnectResponseAsync(cToken);
+                        await SendConnectResponseAsync(client, cToken);
                     }
                 }
             };
 
             client.OnLog += msg => Log(msg);
             client.Start();
+        }
+
+        public void ReconnectAll(string reason = "network change")
+        {
+            if (!IsRunning) return;
+            List<NostrWebSocketClient> clients;
+            lock (_wsClients) { clients = [.. _wsClients]; }
+            foreach (var client in clients)
+            {
+                try { client.ReconnectNow(reason); } catch { }
+            }
         }
 
         public void Stop()
@@ -332,11 +368,12 @@ namespace nokandro
             _clientAuthenticated = false;
             _switchRelaysRequested = false;
             Interlocked.Exchange(ref _legacyDropScheduled, 0);
+            Interlocked.Exchange(ref _clientPairedNotified, 0);
             _initialConnectResponseEvent = null;
         }
 
         /// <summary>NIP-46: initial nostrconnect:// response result MUST be the URI secret.</summary>
-        private async Task SendConnectResponseAsync(CancellationToken ct)
+        private async Task SendConnectResponseAsync(NostrWebSocketClient targetClient, CancellationToken ct)
         {
             try
             {
@@ -349,14 +386,17 @@ namespace nokandro
                         _connectUri.ClientPubkey);
                     signedEvent = _initialConnectResponseEvent;
                 }
-                await BroadcastTextAsync($"[\"EVENT\",{signedEvent}]", ct);
-                _clientAuthenticated = true;
-                _handler.MarkConnected(_connectUri.ClientPubkey);
-                var perms = Nip46Permissions.Parse(_connectUri.Perms);
-                if (perms != null)
-                    _handler.SetPermissions(_connectUri.ClientPubkey, perms);
-                OnClientPaired?.Invoke(_connectUri.ClientPubkey, _connectUri.Perms);
-                Log("Sent connect response (secret)");
+                await SendTextAsync(targetClient, $"[\"EVENT\",{signedEvent}]", ct);
+                if (Interlocked.Exchange(ref _clientPairedNotified, 1) == 0)
+                {
+                    _clientAuthenticated = true;
+                    _handler.MarkConnected(_connectUri.ClientPubkey);
+                    var perms = Nip46Permissions.Parse(_connectUri.Perms);
+                    if (perms != null)
+                        _handler.SetPermissions(_connectUri.ClientPubkey, perms);
+                    OnClientPaired?.Invoke(_connectUri.ClientPubkey, _connectUri.Perms);
+                    Log("Sent connect response (secret)");
+                }
             }
             catch (Exception ex)
             {
@@ -377,23 +417,17 @@ namespace nokandro
             var ev = root[2];
             if (!ev.TryGetProperty("kind", out var kEl) || kEl.GetInt32() != 24133) return;
 
-            if (ev.TryGetProperty("id", out var evIdEl))
-            {
-                var evId = evIdEl.GetString();
-                if (!string.IsNullOrEmpty(evId))
-                {
-                    lock (_processedEventIds)
-                    {
-                        if (!_processedEventIds.Add(evId)) return;
-                        if (_processedEventIds.Count > 1000) _processedEventIds.Clear();
-                    }
-                }
-            }
-
             if (!ev.TryGetProperty("pubkey", out var pkEl)) return;
             var senderPubkey = pkEl.GetString();
             if (string.IsNullOrEmpty(senderPubkey)) return;
             if (!string.Equals(senderPubkey, _connectUri.ClientPubkey, StringComparison.OrdinalIgnoreCase)) return;
+
+            if (ev.TryGetProperty("id", out var evIdEl))
+            {
+                var evId = evIdEl.GetString();
+                if (!string.IsNullOrEmpty(evId) && !_eventDeduplicator.TryMarkProcessed(evId))
+                    return;
+            }
 
             if (!ev.TryGetProperty("content", out var contentEl)) return;
             var encryptedContent = contentEl.GetString();
@@ -525,7 +559,8 @@ namespace nokandro
                     && !providedSecret.StartsWith("sign_event", StringComparison.Ordinal)
                     && !providedSecret.StartsWith("nip", StringComparison.Ordinal)
                     && !string.Equals(providedSecret, senderPubkey, StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(providedSecret, _signerPubkeyHex, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(providedSecret, _userPubkeyHex, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(providedSecret, _transportPubkeyHex, StringComparison.OrdinalIgnoreCase)
                     && providedSecret != _connectUri.Secret)
                 {
                     throw new UnauthorizedAccessException("invalid secret");

@@ -9,5 +9,9 @@ namespace nokandro
         public Action<string, string?>? SavePermissions { get; init; }
         public Action<string, Nip46ClientMetadata>? SaveClientMetadata { get; init; }
         public Func<string, int, string, CancellationToken, Task<(bool approved, string? reason)>>? ApproveSignEventAsync { get; init; }
+        public Func<string, bool>? ShouldIgnoreClient { get; init; }
+        public Nip46EventDeduplicator? EventDeduplicator { get; init; }
+        public byte[]? TransportPrivKey { get; init; }
+        public IReadOnlyCollection<string>? LegacyAuthorizedClients { get; init; }
     }
 }

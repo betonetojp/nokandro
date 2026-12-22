@@ -36,10 +36,12 @@ namespace nokandro
 
         private static readonly string[] DefaultRelays =
         [
+            "wss://directory.yabu.me",
+            "wss://purplepag.es",
             "wss://relay-jp.nostr.wirednet.jp",
-            "wss://relay.damus.io",
+            "wss://yabu.me",
             "wss://nos.lol",
-            "wss://yabu.me"
+            "wss://relay.damus.io"
         ];
 
         private const string PREF_AVATAR_CACHE_VERSION = "pref_avatar_cache_version";
@@ -346,7 +348,7 @@ namespace nokandro
                     await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, cts.Token).ConfigureAwait(false);
 
                     var buffer = new byte[8192];
-                    var ms = new MemoryStream();
+                    using var ms = new MemoryStream();
                     while (ws.State == WebSocketState.Open && !cts.IsCancellationRequested)
                     {
                         var result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), cts.Token).ConfigureAwait(false);

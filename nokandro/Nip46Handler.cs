@@ -5,8 +5,10 @@ namespace nokandro
 {
     internal sealed class Nip46Handler
     {
-        private readonly byte[] _privKey;
-        private readonly string _signerPubkeyHex;
+        private readonly byte[] _userPrivKey;
+        private readonly string _userPubkeyHex;
+        private readonly byte[] _transportPrivKey;
+        private readonly string _transportPubkeyHex;
         private readonly string[] _relays;
         private volatile string[]? _preferredRelays;
         private readonly HashSet<string> _connectedClients = new(StringComparer.OrdinalIgnoreCase);
@@ -18,10 +20,24 @@ namespace nokandro
             string signerPubkeyHex,
             IEnumerable<string> relays,
             IEnumerable<string>? preferredRelays = null,
-            Func<string, int, string, CancellationToken, Task<(bool approved, string? reason)>>? approveSignEventAsync = null)
+            Func<string, int, string, CancellationToken, Task<(bool approved, string? reason)>>? approveSignEventAsync = null,
+            byte[]? transportPrivKey = null,
+            string? transportPubkeyHex = null)
         {
-            _privKey = privKey;
-            _signerPubkeyHex = signerPubkeyHex;
+            _userPrivKey = privKey;
+            _userPubkeyHex = signerPubkeyHex.ToLowerInvariant();
+            if (transportPrivKey != null && transportPrivKey.Length == 32)
+            {
+                _transportPrivKey = transportPrivKey;
+                _transportPubkeyHex = !string.IsNullOrWhiteSpace(transportPubkeyHex)
+                    ? transportPubkeyHex.Trim().ToLowerInvariant()
+                    : Nip46Json.BytesToHex(NostrCrypto.GetPublicKey(transportPrivKey));
+            }
+            else
+            {
+                _transportPrivKey = _userPrivKey;
+                _transportPubkeyHex = _userPubkeyHex;
+            }
             _relays = relays.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToArray();
             _preferredRelays = preferredRelays?.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToArray();
             _approveSignEventAsync = approveSignEventAsync;
@@ -58,7 +74,7 @@ namespace nokandro
             Func<string, JsonElement, string>? handleConnect = null)
         {
             var isNip04 = encryptedContent.Contains("?iv=", StringComparison.Ordinal);
-            var plaintext = NostrCrypto.Decrypt(encryptedContent, senderPubkey, _privKey);
+            var plaintext = NostrCrypto.Decrypt(encryptedContent, senderPubkey, _transportPrivKey);
             if (string.IsNullOrEmpty(plaintext))
                 throw new InvalidOperationException("Failed to decrypt NIP-46 request");
 
@@ -80,7 +96,7 @@ namespace nokandro
                     "connect" => handleConnect != null
                         ? handleConnect(senderPubkey, paramsArr)
                         : HandleConnect(senderPubkey, paramsArr),
-                    "get_public_key" => _signerPubkeyHex,
+                    "get_public_key" => _userPubkeyHex,
                     "sign_event" => await HandleSignEventAsync(senderPubkey, paramsArr, ct),
                     "nip04_encrypt" => HandleNip04Encrypt(senderPubkey, paramsArr),
                     "nip04_decrypt" => HandleNip04Decrypt(senderPubkey, paramsArr),
@@ -125,9 +141,9 @@ namespace nokandro
                 ? $"{{\"id\":{Nip46Json.EscapeJsonString(id)},\"result\":{Nip46Json.EscapeJsonString(result)}}}"
                 : $"{{\"id\":{Nip46Json.EscapeJsonString(id)},\"result\":{Nip46Json.EscapeJsonString(result)},\"error\":{Nip46Json.EscapeJsonString(error)}}}";
             var encrypted = isNip04
-                ? NostrCrypto.EncryptNip04(responseJson, senderPubkey, _privKey)
-                : NostrCrypto.EncryptNip44(responseJson, senderPubkey, _privKey);
-            var signedEvent = Nip46Json.BuildSignedKind24133(_signerPubkeyHex, senderPubkey, encrypted, _privKey);
+                ? NostrCrypto.EncryptNip04(responseJson, senderPubkey, _transportPrivKey)
+                : NostrCrypto.EncryptNip44(responseJson, senderPubkey, _transportPrivKey);
+            var signedEvent = Nip46Json.BuildSignedKind24133(_transportPubkeyHex, senderPubkey, encrypted, _transportPrivKey);
             var sent = await sendEventAsync($"[\"EVENT\",{signedEvent}]", ct);
             return (sent, method, string.IsNullOrEmpty(error), string.IsNullOrEmpty(error) ? null : error);
         }
@@ -135,8 +151,8 @@ namespace nokandro
         public string BuildConnectResponseForClient(string requestId, string connectResult, string clientPubkey)
         {
             var responseJson = $"{{\"id\":{Nip46Json.EscapeJsonString(requestId)},\"result\":{Nip46Json.EscapeJsonString(connectResult)}}}";
-            var encrypted = NostrCrypto.EncryptNip44(responseJson, clientPubkey, _privKey);
-            return Nip46Json.BuildSignedKind24133(_signerPubkeyHex, clientPubkey, encrypted, _privKey);
+            var encrypted = NostrCrypto.EncryptNip44(responseJson, clientPubkey, _transportPrivKey);
+            return Nip46Json.BuildSignedKind24133(_transportPubkeyHex, clientPubkey, encrypted, _transportPrivKey);
         }
 
         private static string HandleDescribe() =>
@@ -191,7 +207,7 @@ namespace nokandro
                 }
             }
 
-            return Nip46Json.SignUnsignedEvent(unsignedJson, _signerPubkeyHex, _privKey);
+            return Nip46Json.SignUnsignedEvent(unsignedJson, _userPubkeyHex, _userPrivKey);
         }
 
         private static int ExtractEventKind(string unsignedJson)
@@ -210,14 +226,14 @@ namespace nokandro
         {
             GetPermissions(senderPubkey)?.EnsureAllowed("nip04_encrypt", paramsArr);
             if (paramsArr.GetArrayLength() < 2) throw new ArgumentException("params: [thirdPartyPubkey, plaintext]");
-            return NostrCrypto.EncryptNip04(paramsArr[1].GetString() ?? "", paramsArr[0].GetString() ?? "", _privKey);
+            return NostrCrypto.EncryptNip04(paramsArr[1].GetString() ?? "", paramsArr[0].GetString() ?? "", _userPrivKey);
         }
 
         private string HandleNip04Decrypt(string senderPubkey, JsonElement paramsArr)
         {
             GetPermissions(senderPubkey)?.EnsureAllowed("nip04_decrypt", paramsArr);
             if (paramsArr.GetArrayLength() < 2) throw new ArgumentException("params: [thirdPartyPubkey, ciphertext]");
-            return NostrCrypto.Decrypt(paramsArr[1].GetString() ?? "", paramsArr[0].GetString() ?? "", _privKey)
+            return NostrCrypto.Decrypt(paramsArr[1].GetString() ?? "", paramsArr[0].GetString() ?? "", _userPrivKey)
                 ?? throw new InvalidOperationException("Decryption failed");
         }
 
@@ -225,14 +241,14 @@ namespace nokandro
         {
             GetPermissions(senderPubkey)?.EnsureAllowed("nip44_encrypt", paramsArr);
             if (paramsArr.GetArrayLength() < 2) throw new ArgumentException("params: [thirdPartyPubkey, plaintext]");
-            return NostrCrypto.EncryptNip44(paramsArr[1].GetString() ?? "", paramsArr[0].GetString() ?? "", _privKey);
+            return NostrCrypto.EncryptNip44(paramsArr[1].GetString() ?? "", paramsArr[0].GetString() ?? "", _userPrivKey);
         }
 
         private string HandleNip44Decrypt(string senderPubkey, JsonElement paramsArr)
         {
             GetPermissions(senderPubkey)?.EnsureAllowed("nip44_decrypt", paramsArr);
             if (paramsArr.GetArrayLength() < 2) throw new ArgumentException("params: [thirdPartyPubkey, ciphertext]");
-            return NostrCrypto.DecryptNip44(paramsArr[1].GetString() ?? "", paramsArr[0].GetString() ?? "", _privKey)
+            return NostrCrypto.DecryptNip44(paramsArr[1].GetString() ?? "", paramsArr[0].GetString() ?? "", _userPrivKey)
                 ?? throw new InvalidOperationException("Decryption failed");
         }
 

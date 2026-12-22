@@ -359,6 +359,43 @@ namespace nokandro
             }
         }
 
+        public string? GetTransportPubkey(string pubkey)
+        {
+            if (string.IsNullOrEmpty(pubkey)) return null;
+            var val = GetRecord(Normalize(pubkey))?.TransportPubkey;
+            return string.IsNullOrWhiteSpace(val) ? null : Normalize(val);
+        }
+
+        public void SetTransportPubkey(string pubkey, string? transportPubkey)
+        {
+            if (string.IsNullOrEmpty(pubkey)) return;
+            pubkey = Normalize(pubkey);
+            var normalizedTransport = string.IsNullOrWhiteSpace(transportPubkey) ? null : Normalize(transportPubkey);
+            lock (_clientsLock)
+            {
+                var data = LoadClientsRoot();
+                if (!data.Clients.TryGetValue(pubkey, out var rec))
+                {
+                    if (normalizedTransport == null) return;
+                    rec = new ClientRecord
+                    {
+                        CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                    };
+                }
+                else if (rec.CreatedAt == 0)
+                {
+                    rec.CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                }
+
+                if (string.Equals(rec.TransportPubkey, normalizedTransport, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                rec.TransportPubkey = normalizedTransport;
+                data.Clients[pubkey] = rec;
+                SaveClientsRoot(data);
+            }
+        }
+
         public void RecordPairing(string pubkey, string? name = null)
         {
             pubkey = Normalize(pubkey);
@@ -513,6 +550,7 @@ namespace nokandro
             public bool RelaysSwitched { get; set; }
             public List<string>? SwitchedRelays { get; set; }
             public List<int>? AlwaysAllowedSensitiveKinds { get; set; }
+            public string? TransportPubkey { get; set; }
         }
     }
 }

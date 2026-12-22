@@ -17,6 +17,7 @@ namespace nokandro
         public const string PREF_BUNKER_AUTOSTART_BOOT = "pref_bunker_autostart_boot";
         public const string PREF_BUNKER_BATTERY_PROMPT_SHOWN = "pref_bunker_battery_prompt_shown";
         public const string PREF_NIP46_CONFIRM_SENSITIVE_KINDS = "pref_nip46_confirm_sensitive_kinds";
+        public const string PREF_NIP46_SEPARATE_SIGNER_KEY = "pref_nip46_separate_signer_key";
         public const string PREF_SKIP_CW = "pref_skip_cw";
         public const string PREF_SPEAK_REACTION = "pref_speak_reaction";
         public const string PREF_TRUNCATE_LEN = "pref_truncate_len";
@@ -52,7 +53,7 @@ namespace nokandro
         }
 
         public const string PREF_NOSTRCONNECT_SWITCH_RELAYS = "pref_nostrconnect_switch_relays";
-        public const string DEFAULT_NOSTRCONNECT_SWITCH_RELAYS = "wss://ephemeral.snowflare.cc/, wss://yabu.me/";
+        public const string DEFAULT_NOSTRCONNECT_SWITCH_RELAYS = "wss://ephemeral.snowflare.cc/, wss://relay.nip46.com/, wss://nrs.primal.net/";
         public const string DEFAULT_BUNKER_RELAYS = DEFAULT_NOSTRCONNECT_SWITCH_RELAYS;
 
         public string BunkerRelay
@@ -128,6 +129,12 @@ namespace nokandro
         {
             get => _prefs.GetBoolean(PREF_NIP46_CONFIRM_SENSITIVE_KINDS, true);
             set => _prefs.Edit()?.PutBoolean(PREF_NIP46_CONFIRM_SENSITIVE_KINDS, value).Apply();
+        }
+
+        public bool Nip46SeparateSignerKey
+        {
+            get => _prefs.GetBoolean(PREF_NIP46_SEPARATE_SIGNER_KEY, true);
+            set => _prefs.Edit()?.PutBoolean(PREF_NIP46_SEPARATE_SIGNER_KEY, value).Apply();
         }
 
         public bool SkipContentWarning

@@ -613,7 +613,7 @@
 							android:id="@+id/bunkerRelayEdit"
 							android:layout_width="match_parent"
 							android:layout_height="wrap_content"
-							android:hint="wss://ephemeral.snowflare.cc/, wss://yabu.me/"
+							android:hint="wss://ephemeral.snowflare.cc/, wss://relay.nip46.com/, wss://nrs.primal.net/"
 							android:inputType="textUri"
 							android:singleLine="true"
 							android:textSize="13sp" />
@@ -688,6 +688,35 @@
 						</LinearLayout>
 						<Switch
 							android:id="@+id/nip46ConfirmSensitiveSwitch"
+							android:layout_width="wrap_content"
+							android:layout_height="wrap_content" />
+					</LinearLayout>
+
+					<LinearLayout
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:orientation="horizontal"
+						android:gravity="center_vertical"
+						android:minHeight="@dimen/row_min_height">
+						<LinearLayout
+							android:layout_width="0dp"
+							android:layout_height="wrap_content"
+							android:layout_weight="1"
+							android:orientation="vertical"
+							android:paddingEnd="@dimen/spacing_sm">
+							<TextView
+								android:layout_width="match_parent"
+								android:layout_height="wrap_content"
+								android:text="Separate NIP-46 transport key" />
+							<TextView
+								android:layout_width="match_parent"
+								android:layout_height="wrap_content"
+								android:text="Use a device-specific signer pubkey for kind 24133 (avoids Amber/Clave conflicts; applies to new pairings)"
+								android:textSize="11sp"
+								android:textColor="@color/on_surface_variant" />
+						</LinearLayout>
+						<Switch
+							android:id="@+id/nip46SeparateSignerKeySwitch"
 							android:layout_width="wrap_content"
 							android:layout_height="wrap_content" />
 					</LinearLayout>
@@ -844,7 +873,7 @@
 							android:id="@+id/ncSwitchRelaysEdit"
 							android:layout_width="match_parent"
 							android:layout_height="wrap_content"
-							android:hint="wss://ephemeral.snowflare.cc/, wss://yabu.me/"
+							android:hint="wss://ephemeral.snowflare.cc/, wss://relay.nip46.com/, wss://nrs.primal.net/"
 							android:inputType="textUri"
 							android:singleLine="true"
 							android:textSize="13sp" />

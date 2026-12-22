@@ -87,7 +87,7 @@ nokandro の **Signer** 機能は、[NIP-46 (Nostr Connect)](https://github.com/
 
 ### 2. Bunker リレーの設定
 
-**Signer タブ**を開き、Bunker リレーの URL を設定します（カンマ区切りで複数指定可能、デフォルト: `wss://ephemeral.snowflare.cc/, wss://yabu.me/`）。
+**Signer タブ**を開き、Bunker リレーの URL を設定します（カンマ区切りで複数指定可能、デフォルト: `wss://ephemeral.snowflare.cc/, wss://relay.nip46.com/, wss://nrs.primal.net/`）。
 
 - Bunker リレーは nokandro と外部クライアントの通信を中継するためのリレーです。
 - 1 つだけ指定した場合（Citrine などのローカルリレーを含む）は単一リレー接続で動作し、カンマ区切りで複数指定した場合はすべてのリレーへ同時接続して応答をブロードキャスト（重複イベントは自動除外）します。
@@ -164,7 +164,7 @@ NIP-46 に従い、URI には **relay**（1つ以上）と **secret** が必須�
 
 nostrconnect カード内の **Switch relays** 欄で、接続完了後にクライアントへ切り替え提案（`switch_relays`）として返すリレーを設定できます。
 
-- **カンマ区切りで複数指定可能**: デフォルトは `wss://ephemeral.snowflare.cc/, wss://yabu.me/`。
+- **カンマ区切りで複数指定可能**: デフォルトは `wss://ephemeral.snowflare.cc/, wss://relay.nip46.com/, wss://nrs.primal.net/`。
 - **Bunker relay との分離**: Bunker リレー（ローカルリレー等も設定可）とは独立して管理されるため、Bunker 待受にローカルリレーを使っていても外部 Web アプリがブラウザの Mixed Content 制約（HTTPS からの ws 遮断）等で通信不能になる心配がありません。
 - **冗長化**: 複数指定しておくことで、いずれかのリレーがダウン・メンテナンス中であっても安全に通信が継続されます。
 - **Web クライアント（nokakoi / Streets / nostr-login 等）の永続化**: クライアントが接続完了後に `switch_relays` を呼び出すと、サイナーから提案されたリレーをセッションに永続化してリロード後の再接続にも使用します。高速でブロックされていない専用リレーを返すことで、リロード時にも確実にセッションが復元されます。
@@ -263,6 +263,13 @@ nokandro は、Android 端末上の他アプリから安全に署名を行うた
 - 旧バージョンから移行する場合は、初回起動時に自動的かつ透過的に平文から暗号化領域へマイグレーションされます。
 - 外部に秘密鍵が送信されることはありません。
 - 署名や暗号化/復号の処理は常に nokandro アプリ内で行われ、結果（署名データや暗号文）のみが返却されます。
+
+### 通信用鍵（remote-signer-pubkey）の分離
+
+- Signer タブの **Separate NIP-46 transport key**（デフォルト ON）が有効な場合、`kind: 24133` の送受信・暗号化・復号に端末固有の通信用秘密鍵（`EncryptedSharedPreferences` の `pref_nip46_transport_key` に保存）を使用します。
+- `get_public_key` の返却値・`sign_event` の署名・`nip04_*` / `nip44_*` の処理には引き続きユーザー本来の `nsec` を使用します。
+- これにより、同じ `nsec` と同じリレー（`relay.nip46.com` 等）を使用する他サイナー（Amber や Clave 等）との応答衝突を防ぎ、リレー上のメタデータ露出も低減します。
+- 新規ペアリング（`bunker://`・`nostrconnect://`）から適用され、既存のペア済みクライアントは互換フォールバックによりそのまま維持されます（未知のクライアントには `user-pubkey` 側では一切応答しません）。
 
 ---
 

@@ -30,11 +30,19 @@ namespace nokandro
         private const string TAG = "BunkerService";
         private const int NOTIF_ID = 1002;
         private NostrBunker? _bunker;
+        private NetworkChangeMonitor? _networkMonitor;
         public static NostrBunker? CurrentBunkerInstance { get; private set; }
 
         // nostrconnect:// sessions (shared across service lifetime)
         private static readonly Lock _ncLock = new();
-        private static readonly Dictionary<string, NostrConnectSession> _ncSessions = [];
+        private static readonly Dictionary<string, NostrConnectSession> _ncSessions = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly Nip46EventDeduplicator _sharedEventDeduplicator = new(2000);
+
+        private static bool HasActiveNostrConnectSession(string pubkey)
+        {
+            if (string.IsNullOrEmpty(pubkey)) return false;
+            lock (_ncLock) { return _ncSessions.ContainsKey(pubkey); }
+        }
 
         // In-memory log buffers
         private static readonly List<string> _bunkerLogs = [];
@@ -88,6 +96,30 @@ namespace nokandro
         public static void ClearNcLogs()
         {
             lock (_logLock) { _ncLogs.Clear(); }
+        }
+
+        public override void OnCreate()
+        {
+            base.OnCreate();
+            _networkMonitor = new NetworkChangeMonitor(this, OnNetworkChanged, TAG);
+            _networkMonitor.Start();
+        }
+
+        private void OnNetworkChanged()
+        {
+            if (_bunker != null)
+            {
+                AddBunkerLog("Network changed — reconnecting relays");
+                _bunker.ReconnectAll("network change");
+            }
+
+            List<NostrConnectSession> sessions;
+            lock (_ncLock) { sessions = [.. _ncSessions.Values]; }
+            foreach (var session in sessions)
+            {
+                AddNcLog(session.ClientPubkey, "Network changed — reconnecting relays");
+                session.ReconnectAll("network change");
+            }
         }
 
         public override IBinder? OnBind(Intent? intent) => null;
@@ -168,12 +200,33 @@ namespace nokandro
 
             var store = new BunkerClientStore(this);
             var secret = intent?.GetStringExtra("secret") ?? prefs?.GetString("pref_bunker_secret", null);
+            var useSeparated = new SettingsRepository(this).Nip46SeparateSignerKey;
+            byte[]? transportPrivKey = useSeparated ? SecurePreferences.GetOrCreateNip46TransportKey(this) : null;
+            string? transportPubkeyHex = transportPrivKey != null ? Nip46Json.BytesToHex(NostrCrypto.GetPublicKey(transportPrivKey)) : null;
 
-            var bunkerOptions = CreateBunkerOptions(store);
-            var savedClients = store.GetAuthorized().Concat(BunkerClientStore.LoadNostrConnectClientPubkeys(this)).Distinct().ToList();
+            var ncPubkeys = BunkerClientStore.LoadNostrConnectClientPubkeys(this);
+            var savedClients = store.GetAuthorized().Concat(ncPubkeys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            List<string> primaryClients;
+            List<string> legacyClients;
+            if (!useSeparated)
+            {
+                primaryClients = savedClients;
+                legacyClients = [];
+            }
+            else
+            {
+                primaryClients = savedClients
+                    .Where(pk => string.Equals(store.GetTransportPubkey(pk), transportPubkeyHex, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                legacyClients = savedClients
+                    .Where(pk => string.IsNullOrEmpty(store.GetTransportPubkey(pk)) && !ncPubkeys.Contains(pk))
+                    .ToList();
+            }
+
+            var bunkerOptions = CreateBunkerOptions(store, transportPrivKey, transportPubkeyHex, legacyClients);
             var bunkerRelays = SettingsRepository.ParseRelayList(relay);
             try { new SettingsRepository(this).LastActiveBunkerRelays = string.Join(", ", bunkerRelays); } catch { }
-            _bunker = new NostrBunker(privKey, bunkerRelays, secret, savedClients, bunkerOptions);
+            _bunker = new NostrBunker(privKey, bunkerRelays, secret, primaryClients, bunkerOptions);
             CurrentBunkerInstance = _bunker;
             _bunker.OnLog += msg =>
             {
@@ -270,6 +323,10 @@ namespace nokandro
                         var effectiveSwitchRelays = (relaysSwitched && savedSwitchedRelays != null && savedSwitchedRelays.Length > 0)
                             ? savedSwitchedRelays
                             : switchRelays;
+                        var savedTransportPk = store.GetTransportPubkey(connectUri.ClientPubkey);
+                        byte[]? sessionTransportKey = !string.IsNullOrEmpty(savedTransportPk)
+                            ? SecurePreferences.GetOrCreateNip46TransportKey(this)
+                            : null;
                         var session = new NostrConnectSession(
                             privKey,
                             connectUri,
@@ -289,7 +346,9 @@ namespace nokandro
                                         LocalBroadcast.SendBroadcast(this, b);
                                     }
                                     catch { }
-                                }));
+                                }),
+                            eventDeduplicator: _sharedEventDeduplicator,
+                            transportPrivKey: sessionTransportKey);
                         session.OnRelaysSwitched += (pk, relays) =>
                         {
                             try { store.SetRelaysSwitched(pk, true, relays); } catch { }
@@ -387,6 +446,28 @@ namespace nokandro
                 var effectiveSwitchRelays = (savedSwitchedRelays != null && savedSwitchedRelays.Length > 0)
                     ? savedSwitchedRelays
                     : switchRelays;
+                byte[]? sessionTransportKey;
+                if (!preAuth)
+                {
+                    if (new SettingsRepository(this).Nip46SeparateSignerKey)
+                    {
+                        sessionTransportKey = SecurePreferences.GetOrCreateNip46TransportKey(this);
+                        var tpHex = Nip46Json.BytesToHex(NostrCrypto.GetPublicKey(sessionTransportKey));
+                        try { store.SetTransportPubkey(connectUri.ClientPubkey, tpHex); } catch { }
+                    }
+                    else
+                    {
+                        sessionTransportKey = null;
+                        try { store.SetTransportPubkey(connectUri.ClientPubkey, null); } catch { }
+                    }
+                }
+                else
+                {
+                    var savedTransportPk = store.GetTransportPubkey(connectUri.ClientPubkey);
+                    sessionTransportKey = !string.IsNullOrEmpty(savedTransportPk)
+                        ? SecurePreferences.GetOrCreateNip46TransportKey(this)
+                        : null;
+                }
                 var session = new NostrConnectSession(
                     privKey,
                     connectUri,
@@ -406,7 +487,9 @@ namespace nokandro
                                 LocalBroadcast.SendBroadcast(this, b);
                             }
                             catch { }
-                        }));
+                        }),
+                    eventDeduplicator: _sharedEventDeduplicator,
+                    transportPrivKey: sessionTransportKey);
                 session.OnRelaysSwitched += (pk, relays) =>
                 {
                     try { store.SetRelaysSwitched(pk, true, relays); } catch { }
@@ -448,7 +531,9 @@ namespace nokandro
                 _ncSessions[connectUri.ClientPubkey] = session;
                 _bunker?.AddAuthorizedClient(connectUri.ClientPubkey, storedPerms);
                 session.Start();
-                AddNcLog(connectUri.ClientPubkey, "Session started");
+                AddNcLog(connectUri.ClientPubkey, sessionTransportKey != null
+                    ? $"Session started (transport: {session.TransportPubkeyHex[..12]}...)"
+                    : "Session started");
             }
 
             IsRunning = true;
@@ -676,6 +761,8 @@ namespace nokandro
             IsRunning = false;
             IsBunkerActive = false;
             LastBunkerUri = null;
+            try { _networkMonitor?.Dispose(); } catch { }
+            _networkMonitor = null;
             try { _bunker?.Stop(); } catch { }
             _bunker = null;
 
@@ -727,12 +814,20 @@ namespace nokandro
             return new BunkerClientStore(context).GetBunkerAuthorized(context);
         }
 
-        private BunkerOptions CreateBunkerOptions(BunkerClientStore store) => new()
+        private BunkerOptions CreateBunkerOptions(
+            BunkerClientStore store,
+            byte[]? transportPrivKey,
+            string? transportPubkeyHex,
+            IReadOnlyCollection<string> legacyClients) => new()
         {
             IsAuthorized = store.IsAuthorized,
             GetPermissions = store.GetPermissions,
             SavePermissions = store.SetPermissions,
             SaveClientMetadata = store.SetClientMetadata,
+            ShouldIgnoreClient = HasActiveNostrConnectSession,
+            EventDeduplicator = _sharedEventDeduplicator,
+            TransportPrivKey = transportPrivKey,
+            LegacyAuthorizedClients = legacyClients,
             ApproveSignEventAsync = (pk, kind, json, token) =>
                 Nip46SensitiveKindGuard.RequestApprovalAsync(this, pk, kind, json, token, msg =>
                 {
@@ -750,6 +845,7 @@ namespace nokandro
                 if (isNew)
                 {
                     store.Authorize(pk, perms);
+                    store.SetTransportPubkey(pk, transportPubkeyHex);
                     PersistRotatedBunkerSecret();
                     AppLog.D(TAG, $"New client paired; bunker secret rotated: {pk[..Math.Min(12, pk.Length)]}...");
                 }

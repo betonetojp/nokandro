@@ -32,6 +32,7 @@ namespace nokandro
         private const string TAG = "NostrService";
         private const int NOTIF_ID = 1001;
         private NostrWebSocketClient? _wsClient;
+        private NetworkChangeMonitor? _networkMonitor;
         private string _relay = "wss://relay-jp.nostr.wirednet.jp/";
         private string _npub = string.Empty;
         private bool _allowOthers = false;
@@ -110,6 +111,9 @@ namespace nokandro
 
             // initialize TTS
             _tts = new TextToSpeech(this, null);
+
+            _networkMonitor = new NetworkChangeMonitor(this, OnNetworkChanged, TAG);
+            _networkMonitor.Start();
 
             // register local receiver to accept speech rate updates from Activity
             try
@@ -495,6 +499,12 @@ namespace nokandro
             catch { }
         }
 
+        private void OnNetworkChanged()
+        {
+            AppLog.D(TAG, "Network changed — reconnecting relay");
+            _wsClient?.ReconnectNow("network change");
+        }
+
         public override void OnDestroy()
         {
             AppLog.D(TAG, "OnDestroy");
@@ -533,6 +543,8 @@ namespace nokandro
             catch { }
             try { if (_localReceiver != null) LocalBroadcast.UnregisterReceiver(_localReceiver); } catch { }
             _cts.Cancel();
+            try { _networkMonitor?.Dispose(); } catch { }
+            _networkMonitor = null;
             try
             {
                 _wsClient?.Stop();

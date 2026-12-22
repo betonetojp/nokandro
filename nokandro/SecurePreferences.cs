@@ -1,6 +1,7 @@
 using Android.Content;
 using AndroidX.Security.Crypto;
 using Java.Security;
+using System.Security.Cryptography;
 
 namespace nokandro
 {
@@ -11,10 +12,12 @@ namespace nokandro
         private const string LegacySwappedPrefsName = "_androidx_security_master_key_";
         private const string PLAIN_PREFS_NAME = "nokandro_prefs";
         private const string PREF_NSEC = "pref_nsec";
+        private const string PREF_NIP46_TRANSPORT_KEY = "pref_nip46_transport_key";
         private const string TAG = "SecurePreferences";
 
         private static readonly object Gate = new();
         private static ISharedPreferences? _cachedSecurePrefs;
+        private static byte[]? _cachedTransportKey;
 
         public static ISharedPreferences GetEncryptedSharedPreferences(Context context)
         {
@@ -204,6 +207,81 @@ namespace nokandro
                     }
                     catch { }
                 }
+            }
+        }
+
+        public static byte[] GetOrCreateNip46TransportKey(Context context)
+        {
+            lock (Gate)
+            {
+                if (_cachedTransportKey != null && _cachedTransportKey.Length == 32)
+                    return [.. _cachedTransportKey];
+
+                try
+                {
+                    var securePrefs = GetEncryptedSharedPreferences(context);
+                    var existingHex = securePrefs.GetString(PREF_NIP46_TRANSPORT_KEY, null);
+                    if (!string.IsNullOrWhiteSpace(existingHex) && TryDecodeHex32(existingHex.Trim(), out var existingBytes))
+                    {
+                        try
+                        {
+                            _ = NostrCrypto.GetPublicKey(existingBytes);
+                            _cachedTransportKey = [.. existingBytes];
+                            return [.. existingBytes];
+                        }
+                        catch { }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppLog.E(TAG, "Failed to read NIP-46 transport key: " + ex.Message);
+                }
+
+                var generated = new byte[32];
+                for (int attempt = 0; attempt < 16; attempt++)
+                {
+                    RandomNumberGenerator.Fill(generated);
+                    try
+                    {
+                        _ = NostrCrypto.GetPublicKey(generated);
+                        break;
+                    }
+                    catch { }
+                }
+
+                try
+                {
+                    var hex = Nip46Json.BytesToHex(generated);
+                    _cachedSecurePrefs = null;
+                    var securePrefs = GetEncryptedSharedPreferences(context);
+                    var ok = securePrefs.Edit()?.PutString(PREF_NIP46_TRANSPORT_KEY, hex)?.Commit() == true;
+                    if (!ok) AppLog.E(TAG, "EncryptedSharedPreferences Commit returned false for NIP-46 transport key");
+                }
+                catch (Exception ex)
+                {
+                    AppLog.E(TAG, "Failed to persist NIP-46 transport key: " + ex.Message);
+                    _cachedSecurePrefs = null;
+                }
+
+                _cachedTransportKey = [.. generated];
+                return [.. generated];
+            }
+        }
+
+        private static bool TryDecodeHex32(string hex, out byte[] bytes)
+        {
+            bytes = [];
+            if (hex.Length != 64) return false;
+            try
+            {
+                var decoded = Convert.FromHexString(hex);
+                if (decoded.Length != 32) return false;
+                bytes = decoded;
+                return true;
+            }
+            catch
+            {
+                return false;
             }
         }
 

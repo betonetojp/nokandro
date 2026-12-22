@@ -1162,6 +1162,25 @@ namespace nokandro
                 };
             }
 
+            var nip46SeparateSignerKeySwitch = FindViewById<Switch>(Resource.Id.nip46SeparateSignerKeySwitch);
+            if (nip46SeparateSignerKeySwitch != null)
+            {
+                try { nip46SeparateSignerKeySwitch.Checked = _settingsRepo.Nip46SeparateSignerKey; } catch { }
+                nip46SeparateSignerKeySwitch.CheckedChange += (s, e) =>
+                {
+                    try
+                    {
+                        if (_settingsRepo.Nip46SeparateSignerKey == e.IsChecked) return;
+                        _settingsRepo.Nip46SeparateSignerKey = e.IsChecked;
+                        if (BunkerService.IsBunkerActive && IsNsecValid())
+                        {
+                            StartBunkerService(bunkerRelayEdit, nsec);
+                        }
+                    }
+                    catch { }
+                };
+            }
+
             if (_bunkerBatteryOptBtn != null)
             {
                 UpdateBatteryOptimizationButton();
@@ -2419,6 +2438,8 @@ namespace nokandro
                 {
                     var sensitiveSw = FindViewById<Switch>(Resource.Id.nip46ConfirmSensitiveSwitch);
                     if (sensitiveSw != null) sensitiveSw.Checked = _settingsRepo.Nip46ConfirmSensitiveKinds;
+                    var separateSw = FindViewById<Switch>(Resource.Id.nip46SeparateSignerKeySwitch);
+                    if (separateSw != null) separateSw.Checked = _settingsRepo.Nip46SeparateSignerKey;
                 }
                 catch { }
                 try { HandleCustomIntent(Intent); } catch { }
@@ -4401,7 +4422,7 @@ namespace nokandro
                 // remember available codes for selection handler
                 _availableLangCodes = languageCodes;
 
-                // capture previous requested code (prefer last saved or current selection)
+                // capture previous requested code (prefer last saved preference)
                 string? prevCode = _lastSelectedLangCode;
                 try
                 {
@@ -4409,33 +4430,67 @@ namespace nokandro
                     if (string.IsNullOrEmpty(prevCode)) prevCode = prefs?.GetString(PREF_VOICE_LANG, null);
                 }
                 catch { }
-                try { if (string.IsNullOrEmpty(prevCode)) prevCode = langSpinner.SelectedItem?.ToString(); } catch { }
 
                 // set language spinner adapter using labels and restore selection on UI thread
                 var langAdapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerItem, languageLabels);
                 langAdapter.SetDropDownViewResource(Android.Resource.Layout.SimpleSpinnerDropDownItem);
-                // restore previous selection by matching code; fall back to 0
+                // restore previous selection by matching code; on first launch default to device language (or "Any")
+                static string NormalizeIsoLangCode(string? raw)
+                {
+                    var code = (raw ?? string.Empty).Replace('_', '-').Split('-')[0].ToLowerInvariant();
+                    return code switch
+                    {
+                        "iw" => "he",
+                        "in" => "id",
+                        "ji" => "yi",
+                        _ => code
+                    };
+                }
+
                 int sel = 0;
                 try
                 {
                     if (!string.IsNullOrEmpty(prevCode))
                     {
-                        var idx = languageCodes.IndexOf(prevCode);
+                        var idx = languageCodes.FindIndex(c => string.Equals(c, prevCode, StringComparison.OrdinalIgnoreCase));
                         if (idx >= 0) sel = idx;
                         else
                         {
-                            var lblIdx = languageLabels.IndexOf(prevCode);
-                            if (lblIdx >= 0) sel = lblIdx;
+                            var normalizedPrev = NormalizeIsoLangCode(prevCode);
+                            var normIdx = !string.IsNullOrEmpty(normalizedPrev)
+                                ? languageCodes.FindIndex(c => string.Equals(NormalizeIsoLangCode(c), normalizedPrev, StringComparison.OrdinalIgnoreCase))
+                                : -1;
+                            if (normIdx >= 0) sel = normIdx;
+                            else
+                            {
+                                var lblIdx = languageLabels.FindIndex(l => string.Equals(l, prevCode, StringComparison.OrdinalIgnoreCase));
+                                if (lblIdx >= 0) sel = lblIdx;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var rawLang = Java.Util.Locale.Default?.Language;
+                        if (string.IsNullOrWhiteSpace(rawLang))
+                            rawLang = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+                        var normalizedLang = NormalizeIsoLangCode(rawLang);
+                        if (!string.IsNullOrEmpty(normalizedLang))
+                        {
+                            var devIdx = languageCodes.FindIndex(c => string.Equals(NormalizeIsoLangCode(c), normalizedLang, StringComparison.OrdinalIgnoreCase));
+                            if (devIdx >= 0) sel = devIdx;
                         }
                     }
                 }
                 catch { sel = 0; }
 
+                var resolvedLang = (sel >= 0 && sel < languageCodes.Count) ? languageCodes[sel] : "Any";
+                _lastSelectedLangCode = resolvedLang;
+
                 RunOnUiThread(() =>
                 {
                     try { langSpinner.Adapter = langAdapter; } catch { }
                     try { if (sel >= 0 && sel < languageLabels.Count) langSpinner.SetSelection(sel); } catch { }
-                    try { _lastSelectedLangCode = _availableLangCodes.ElementAtOrDefault(langSpinner.SelectedItemPosition) ?? (_availableLangCodes.Count > 0 ? _availableLangCodes[0] : "Any"); } catch { _lastSelectedLangCode = null; }
+                    try { _lastSelectedLangCode = _availableLangCodes.ElementAtOrDefault(langSpinner.SelectedItemPosition) ?? resolvedLang; } catch { _lastSelectedLangCode = resolvedLang; }
                     try { langSpinner.Tag = string.Join("\u001F", _availableLangCodes); } catch { }
                 });
             }
@@ -4627,9 +4682,11 @@ namespace nokandro
             var currentRelay = relayEdit.Text?.Trim();
             var relaysToTry = new List<string>();
             if (!string.IsNullOrEmpty(currentRelay)) relaysToTry.Add(currentRelay);
-            relaysToTry.Add("wss://relay.damus.io");
+            relaysToTry.Add("wss://directory.yabu.me");
+            relaysToTry.Add("wss://purplepag.es");
             relaysToTry.Add("wss://nos.lol");
             relaysToTry.Add("wss://relay-jp.nostr.wirednet.jp/");
+            relaysToTry.Add("wss://relay.damus.io");
             var uniqueRelays = relaysToTry.Distinct().ToList();
 
             HashSet<string> foundRelays = new HashSet<string>();
@@ -4652,40 +4709,46 @@ namespace nokandro
                         await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, cts.Token);
 
                         var buffer = new byte[8192];
+                        using var ms = new MemoryStream();
                         while (ws.State == WebSocketState.Open && !cts.IsCancellationRequested)
                         {
-                             var result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), cts.Token);
-                             var msg = Encoding.UTF8.GetString(buffer, 0, result.Count);
-                             
-                             if (msg.Contains("EOSE")) break; 
-                             if (msg.Contains("EVENT"))
-                             {
-                                 try 
-                                 {
-                                     using var doc = JsonDocument.Parse(msg);
-                                     var root = doc.RootElement;
-                                     if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() >= 3 && root[0].GetString() == "EVENT")
-                                     {
-                                         var ev = root[2];
-                                         if (ev.TryGetProperty("kind", out var k) && k.GetInt32() == 10002)
-                                         {
-                                             if (ev.TryGetProperty("tags", out var tags))
-                                             {
-                                                 foreach (var tag in tags.EnumerateArray())
-                                                 {
-                                                     if (tag.GetArrayLength() >= 2 && tag[0].GetString() == "r")
-                                                     {
-                                                         var r = tag[1].GetString();
-                                                         if (!string.IsNullOrEmpty(r)) foundRelays.Add(r);
-                                                     }
-                                                 }
-                                             }
-                                             break; 
-                                         }
-                                     }
-                                 }
-                                 catch {}
-                             }
+                            var result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), cts.Token);
+                            if (result.MessageType == WebSocketMessageType.Close) break;
+                            if (result.Count > 0) ms.Write(buffer, 0, result.Count);
+                            if (!result.EndOfMessage) continue;
+
+                            var msg = ms.Length > 0 ? Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length) : string.Empty;
+                            ms.SetLength(0);
+
+                            if (msg.Contains("EOSE")) break;
+                            if (msg.Contains("EVENT"))
+                            {
+                                try
+                                {
+                                    using var doc = JsonDocument.Parse(msg);
+                                    var root = doc.RootElement;
+                                    if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() >= 3 && root[0].GetString() == "EVENT")
+                                    {
+                                        var ev = root[2];
+                                        if (ev.TryGetProperty("kind", out var k) && k.GetInt32() == 10002)
+                                        {
+                                            if (ev.TryGetProperty("tags", out var tags))
+                                            {
+                                                foreach (var tag in tags.EnumerateArray())
+                                                {
+                                                    if (tag.GetArrayLength() >= 2 && tag[0].GetString() == "r")
+                                                    {
+                                                        var r = tag[1].GetString();
+                                                        if (!string.IsNullOrEmpty(r)) foundRelays.Add(r);
+                                                    }
+                                                }
+                                            }
+                                            break;
+                                        }
+                                    }
+                                }
+                                catch { }
+                            }
                         }
                         if (foundRelays.Count > 0) break;
                     }

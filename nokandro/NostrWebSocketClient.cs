@@ -15,6 +15,9 @@ namespace nokandro
         private readonly string _tag;
         private ClientWebSocket? _ws;
         private CancellationTokenSource? _cts;
+        private readonly object _reconnectLock = new();
+        private CancellationTokenSource? _reconnectCts;
+        private int _immediateReconnect;
         private readonly SemaphoreSlim _sendLock = new(1, 1);
         private bool _isDisposed;
 
@@ -38,9 +41,50 @@ namespace nokandro
             Task.Run(() => ConnectionLoopAsync(_cts.Token));
         }
 
+        public void ReconnectNow(string reason = "network change")
+        {
+            if (_isDisposed) return;
+            var cts = _cts;
+            if (cts == null || cts.IsCancellationRequested) return;
+
+            Log($"Reconnecting immediately ({reason})...");
+            Interlocked.Exchange(ref _immediateReconnect, 1);
+            lock (_reconnectLock)
+            {
+                try { _reconnectCts?.Cancel(); } catch { }
+            }
+            try { _ws?.Abort(); } catch { }
+        }
+
+        private CancellationTokenSource ResetReconnectCts()
+        {
+            var next = new CancellationTokenSource();
+            CancellationTokenSource? prev;
+            lock (_reconnectLock)
+            {
+                prev = _reconnectCts;
+                _reconnectCts = next;
+            }
+            try { prev?.Dispose(); } catch { }
+            return next;
+        }
+
+        private void DisposeReconnectCts()
+        {
+            CancellationTokenSource? prev;
+            lock (_reconnectLock)
+            {
+                prev = _reconnectCts;
+                _reconnectCts = null;
+            }
+            try { prev?.Cancel(); } catch { }
+            try { prev?.Dispose(); } catch { }
+        }
+
         public void Stop()
         {
             try { _cts?.Cancel(); } catch { }
+            DisposeReconnectCts();
             try { _ws?.Abort(); _ws?.Dispose(); } catch { }
             _ws = null;
             _cts = null;
@@ -55,6 +99,8 @@ namespace nokandro
 
             while (!ct.IsCancellationRequested)
             {
+                var iterReconnectCts = ResetReconnectCts();
+                using var iterCts = CancellationTokenSource.CreateLinkedTokenSource(ct, iterReconnectCts.Token);
                 try
                 {
                     _ws = new ClientWebSocket();
@@ -62,7 +108,7 @@ namespace nokandro
                     Log($"Connecting to {_url}...");
                     OnStateChanged?.Invoke(WebSocketState.Connecting);
 
-                    await _ws.ConnectAsync(new Uri(_url), ct);
+                    await _ws.ConnectAsync(new Uri(_url), iterCts.Token);
 
                     Log("Connected successfully");
                     OnStateChanged?.Invoke(WebSocketState.Open);
@@ -70,11 +116,15 @@ namespace nokandro
                     // Reset delay on successful connection
                     delayMs = 5000;
 
-                    await ReceiveLoopAsync(_ws, ct);
+                    await ReceiveLoopAsync(_ws, iterCts.Token);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
                 }
                 catch (OperationCanceledException)
                 {
-                    break;
+                    OnStateChanged?.Invoke(WebSocketState.Closed);
                 }
                 catch (Exception ex)
                 {
@@ -89,18 +139,36 @@ namespace nokandro
 
                 if (ct.IsCancellationRequested) break;
 
+                if (Interlocked.Exchange(ref _immediateReconnect, 0) == 1)
+                {
+                    delayMs = 5000;
+                    continue;
+                }
+
                 Log($"Reconnecting in {delayMs / 1000} seconds...");
+                var backoffReconnectCts = ResetReconnectCts();
+                using var backoffCts = CancellationTokenSource.CreateLinkedTokenSource(ct, backoffReconnectCts.Token);
                 try
                 {
-                    await Task.Delay(delayMs, ct);
+                    await Task.Delay(delayMs, backoffCts.Token);
                     // Exponential backoff
                     delayMs = Math.Min(delayMs * 2, maxDelayMs);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (OperationCanceledException)
+                {
+                    Interlocked.Exchange(ref _immediateReconnect, 0);
+                    delayMs = 5000;
                 }
                 catch
                 {
                     break;
                 }
             }
+            DisposeReconnectCts();
             Log("Connection loop ended");
         }
 
@@ -109,14 +177,14 @@ namespace nokandro
             var pool = ArrayPool<byte>.Shared;
             var rawBuffer = pool.Rent(16 * 1024);
             var buffer = new ArraySegment<byte>(rawBuffer);
-            var sb = new StringBuilder();
+            using var ms = new MemoryStream();
             var lastActivityUtc = DateTime.UtcNow;
 
             try
             {
                 while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
                 {
-                    sb.Clear();
+                    ms.SetLength(0);
                     WebSocketReceiveResult? result;
                     do
                     {
@@ -140,19 +208,23 @@ namespace nokandro
                         if (result.MessageType == WebSocketMessageType.Close)
                         {
                             Log("Websocket closed by server");
-                            await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, string.Empty, ct);
+                            using var closeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            closeCts.CancelAfter(TimeSpan.FromSeconds(3));
+                            try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, string.Empty, closeCts.Token); } catch { }
                             OnStateChanged?.Invoke(WebSocketState.Closed);
                             break;
                         }
 
-                        var chunk = Encoding.UTF8.GetString(buffer.Array!, buffer.Offset, result.Count);
-                        sb.Append(chunk);
+                        if (result.Count > 0)
+                        {
+                            ms.Write(buffer.Array!, buffer.Offset, result.Count);
+                        }
                     }
                     while (!result.EndOfMessage);
 
                     if (ws.State != WebSocketState.Open) break;
 
-                    var message = sb.ToString();
+                    var message = ms.Length > 0 ? Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length) : string.Empty;
                     if (!string.IsNullOrEmpty(message))
                     {
                         OnMessageReceived?.Invoke(message);
