@@ -119,6 +119,7 @@ try {
 
     Write-Host "`n[3/4] Signing APK with v3 Signing Lineage..." -ForegroundColor Cyan
     & $apksigner sign `
+        --v4-signing-enabled false `
         --ks $OldKeystore --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android `
         --next-signer `
         --ks $NewKeystore --ks-key-alias $KeyAlias --ks-pass env:NOKANDRO_KS_PASS --key-pass env:NOKANDRO_KS_PASS `
