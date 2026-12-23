@@ -12,6 +12,8 @@
     <type fullname="nokandro.BrowserBookmarkStore" preserve="all" />
     <type fullname="nokandro.BrowserBookmarkStore+BookmarkItem" preserve="all" />
     <type fullname="nokandro.BrowserBookmarkStore+HistoryItem" preserve="all" />
+    <type fullname="nokandro.BrowserBookmarkStore+SavedTabState" preserve="all" />
+    <type fullname="nokandro.BrowserBookmarkStore+SavedTabSession" preserve="all" />
     <type fullname="nokandro.Nip07Bridge+WebMessageListenerImpl" preserve="all" />
     <type fullname="nokandro.Nip07Bridge+FallbackJsInterface" preserve="all" />
   </assembly>

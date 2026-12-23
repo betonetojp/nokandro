@@ -13,8 +13,8 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <android.webkit.WebView
-            android:id="@+id/browserWebView"
+        <FrameLayout
+            android:id="@+id/browserWebViewContainer"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:visibility="gone" />
@@ -403,16 +403,27 @@
                 android:contentDescription="Reload" />
         </LinearLayout>
 
-        <ImageButton
-            android:id="@+id/btnHome"
+        <FrameLayout
+            android:id="@+id/btnTabs"
             android:layout_width="40dp"
             android:layout_height="44dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:src="@drawable/ic_browser_home"
-            app:tint="@color/on_surface"
-            android:padding="10dp"
-            android:scaleType="fitCenter"
-            android:contentDescription="Home" />
+            android:clickable="true"
+            android:focusable="true"
+            android:contentDescription="Tabs">
+
+            <TextView
+                android:id="@+id/txtTabCount"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_tab_count_badge"
+                android:gravity="center"
+                android:text="1"
+                android:textSize="11sp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/on_surface" />
+        </FrameLayout>
 
         <ImageButton
             android:id="@+id/btnMenu"

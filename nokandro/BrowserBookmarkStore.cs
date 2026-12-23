@@ -17,6 +17,7 @@ namespace nokandro
         private const string KeyBookmarks = "pref_bookmarks_json";
         private const string KeyHistory = "pref_history_json";
         private const string KeyDesktopMode = "pref_desktop_mode";
+        private const string KeySavedTabs = "pref_saved_tabs_json";
         private const int MaxHistoryCount = 20;
 
         public sealed class BookmarkItem
@@ -30,6 +31,20 @@ namespace nokandro
             public string Title { get; set; } = "";
             public string Url { get; set; } = "";
             public long VisitedAtUnix { get; set; }
+        }
+
+        public sealed class SavedTabState
+        {
+            public string? Url { get; set; }
+            public string? Title { get; set; }
+            public bool IsShowingHome { get; set; } = true;
+            public bool IsStandalone { get; set; }
+        }
+
+        public sealed class SavedTabSession
+        {
+            public int ActiveIndex { get; set; }
+            public List<SavedTabState> Tabs { get; set; } = [];
         }
 
         private static readonly BookmarkItem[] DefaultBookmarks =
@@ -190,6 +205,30 @@ namespace nokandro
         public static void ClearHistory(Context context)
         {
             Prefs(context)?.Edit()?.Remove(KeyHistory)?.Apply();
+        }
+
+        public static SavedTabSession? GetSavedTabSession(Context context)
+        {
+            var raw = Prefs(context)?.GetString(KeySavedTabs, null);
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            try
+            {
+                return JsonSerializer.Deserialize<SavedTabSession>(raw);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static void SaveTabSession(Context context, SavedTabSession session)
+        {
+            try
+            {
+                var json = JsonSerializer.Serialize(session);
+                Prefs(context)?.Edit()?.PutString(KeySavedTabs, json)?.Apply();
+            }
+            catch { }
         }
 
         private static void EnsureSeeded(Context context)

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Soft circular backdrop -->
+    <path
+        android:fillColor="@color/primary_container"
+        android:pathData="M24,2A22,22 0,1 0,46 24,22,22 0,0 0,24 2Z" />
+    <!-- Subtle globe grid -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/primary"
+        android:strokeAlpha="0.38"
+        android:strokeWidth="1.5"
+        android:pathData="M24,8L24,40M24,8A6.7,16 0,0 0,24 40M24,8A6.7,16 0,0 1,24 40M8,24L40,24M10.1,17.7L37.9,17.7M10.1,30.3L37.9,30.3" />
+    <!-- Globe outer ring -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/primary"
+        android:strokeAlpha="0.85"
+        android:strokeWidth="1.8"
+        android:pathData="M24,8A16,16 0,1 0,40 24,16,16 0,0 0,24 8Z" />
+    <!-- Centered nokandro "の" with backdrop halo -->
+    <group
+        android:translateX="-0.2"
+        android:translateY="2.0"
+        android:scaleX="0.44"
+        android:scaleY="0.44">
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="@color/primary_container"
+            android:strokeWidth="18"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M69.556,69.556 C80.870,58.243 87.941,39.858 69.556,35.615 C52.586,29.958 32.787,38.444 29.958,55.414 C28.544,68.142 41.272,69.556 54,56.828 C68.142,42.686 65.314,25.716 49.757,29.958" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#FF4081"
+            android:strokeWidth="12"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M69.556,69.556 C80.870,58.243 87.941,39.858 69.556,35.615 C52.586,29.958 32.787,38.444 29.958,55.414 C28.544,68.142 41.272,69.556 54,56.828 C68.142,42.686 65.314,25.716 49.757,29.958" />
+    </group>
+</vector>

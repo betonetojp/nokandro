@@ -32,14 +32,34 @@ namespace nokandro
         LaunchMode = LaunchMode.SingleTask,
         ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.KeyboardHidden | ConfigChanges.UiMode,
         WindowSoftInputMode = SoftInput.AdjustResize)]
+    [IntentFilter(new[] { ActionOpenBrowser }, Categories = new[] { Intent.CategoryDefault })]
     public sealed class BrowserActivity : AppCompatActivity
     {
+        public const string ActionOpenBrowser = "com.nokakoi.nokandro.ACTION_OPEN_BROWSER";
         public const string ExtraUrl = "extra_url";
         public const string ExtraStandalone = "extra_standalone";
         private const int FileChooserRequestCode = 4071;
+        private const int MaxTabs = 10;
         private const string DesktopUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-        private WebView? _webView;
+        private sealed class BrowserTab
+        {
+            public int Id { get; }
+            public WebView? WebView { get; set; }
+            public Nip07Bridge? Bridge { get; set; }
+            public Bitmap? CurrentFavicon { get; set; }
+            public string? CurrentUrl { get; set; }
+            public string? CurrentTitle { get; set; }
+            public bool IsLoading { get; set; }
+            public bool IsStandalone { get; set; }
+            public bool IsShowingHome { get; set; } = true;
+            public int LastProgress { get; set; }
+            public HashSet<string> ActiveNip07Origins { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+            public BrowserTab(int id) => Id = id;
+        }
+
+        private FrameLayout? _webViewContainer;
         private View? _homeView;
         private View? _urlEditOverlay;
         private EditText? _urlEditInput;
@@ -51,7 +71,8 @@ namespace nokandro
         private ImageButton? _btnBack;
         private ImageButton? _btnForward;
         private ImageButton? _btnReloadStop;
-        private ImageButton? _btnHome;
+        private View? _btnTabs;
+        private TextView? _txtTabCount;
         private ImageButton? _btnMenu;
         private View? _urlPillContainer;
         private ImageView? _urlLockIcon;
@@ -60,18 +81,17 @@ namespace nokandro
         private View? _homeNip07Dot;
         private TextView? _homeNip07Text;
 
-        private Nip07Bridge? _nip07Bridge;
+        private readonly List<BrowserTab> _tabs = [];
+        private int _activeTabIndex = -1;
+        private int _nextTabId = 1;
+        private BrowserTab? ActiveTab =>
+            _activeTabIndex >= 0 && _activeTabIndex < _tabs.Count ? _tabs[_activeTabIndex] : null;
+
         private IValueCallback? _fileUploadCallback;
-        private Bitmap? _currentFavicon;
-        private string? _currentUrl;
-        private string? _currentTitle;
         private string _mobileUserAgent = "";
-        private bool _isLoading;
-        private bool _isStandalone;
-        private bool _showingHome = true;
         private bool _isDesktopMode;
         private bool _isDestroyed;
-        private readonly HashSet<string> _activeNip07Origins = new(StringComparer.OrdinalIgnoreCase);
+        private bool _restoringTabs;
 
         protected override void OnCreate(Bundle? savedInstanceState)
         {
@@ -81,21 +101,94 @@ namespace nokandro
             _isDesktopMode = BrowserBookmarkStore.IsDesktopMode(this);
 
             BindViews();
-            ConfigureWebView();
+            ResolveDefaultUserAgent();
             WireUiEvents();
             SetupBackNavigation();
 
+            var restored = RestoreTabSession();
             var initialUrl = ExtractSafeIntentUrl(Intent);
-            _isStandalone = Intent?.GetBooleanExtra(ExtraStandalone, false) == true && !string.IsNullOrEmpty(initialUrl);
+            var isStandalone = Intent?.GetBooleanExtra(ExtraStandalone, false) == true && !string.IsNullOrEmpty(initialUrl);
 
             if (!string.IsNullOrEmpty(initialUrl))
             {
-                NavigateTo(initialUrl);
+                if (!restored)
+                {
+                    var initialTab = CreateTab(select: true, isStandalone: isStandalone);
+                    NavigateInTab(initialTab, initialUrl);
+                }
+                else
+                {
+                    OpenIntentUrl(initialUrl, isStandalone);
+                }
             }
-            else
+            else if (!restored)
             {
-                ShowHomeView();
+                var initialTab = CreateTab(select: true);
+                ShowHomeInTab(initialTab);
             }
+        }
+
+        private bool RestoreTabSession()
+        {
+            var session = BrowserBookmarkStore.GetSavedTabSession(this);
+            if (session?.Tabs == null || session.Tabs.Count == 0)
+                return false;
+
+            _restoringTabs = true;
+            try
+            {
+                foreach (var saved in session.Tabs.Take(MaxTabs))
+                {
+                    var isHome = saved.IsShowingHome || string.IsNullOrWhiteSpace(saved.Url);
+                    var tab = new BrowserTab(_nextTabId++)
+                    {
+                        CurrentUrl = isHome ? null : saved.Url,
+                        CurrentTitle = isHome ? null : saved.Title,
+                        IsShowingHome = isHome,
+                        IsStandalone = saved.IsStandalone
+                    };
+                    _tabs.Add(tab);
+                }
+
+                if (_tabs.Count == 0)
+                    return false;
+
+                var targetIndex = Math.Clamp(session.ActiveIndex, 0, _tabs.Count - 1);
+                _activeTabIndex = -1;
+                SwitchToTab(targetIndex);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                _restoringTabs = false;
+            }
+        }
+
+        private void SaveTabSession()
+        {
+            if (_restoringTabs || _isDestroyed)
+                return;
+
+            try
+            {
+                var session = new BrowserBookmarkStore.SavedTabSession
+                {
+                    ActiveIndex = Math.Clamp(_activeTabIndex, 0, Math.Max(0, _tabs.Count - 1)),
+                    Tabs = _tabs.Select(t => new BrowserBookmarkStore.SavedTabState
+                    {
+                        Url = t.IsShowingHome ? null : t.CurrentUrl,
+                        Title = t.IsShowingHome ? null : t.CurrentTitle,
+                        IsShowingHome = t.IsShowingHome || string.IsNullOrWhiteSpace(t.CurrentUrl),
+                        IsStandalone = t.IsStandalone
+                    }).ToList()
+                };
+                BrowserBookmarkStore.SaveTabSession(this, session);
+            }
+            catch { }
         }
 
         protected override void OnNewIntent(Intent? intent)
@@ -105,23 +198,64 @@ namespace nokandro
             var url = ExtractSafeIntentUrl(intent);
             if (!string.IsNullOrEmpty(url))
             {
-                _isStandalone = intent?.GetBooleanExtra(ExtraStandalone, false) == true;
-                NavigateTo(url);
+                var isStandalone = intent?.GetBooleanExtra(ExtraStandalone, false) == true;
+                OpenIntentUrl(url, isStandalone);
             }
+            else if (_tabs.Count == 0)
+            {
+                var tab = CreateTab(select: true);
+                ShowHomeInTab(tab);
+            }
+        }
+
+        private void OpenIntentUrl(string url, bool isStandalone)
+        {
+            var normUrl = BrowserBookmarkStore.NormalizeUrlForMatch(url);
+            var origin = Nip07PermissionStore.NormalizeOrigin(url);
+
+            var existingIndex = _tabs.FindIndex(t =>
+            {
+                if (t.IsShowingHome || string.IsNullOrEmpty(t.CurrentUrl)) return false;
+                if (string.Equals(BrowserBookmarkStore.NormalizeUrlForMatch(t.CurrentUrl), normUrl, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (isStandalone && origin != null)
+                    return string.Equals(Nip07PermissionStore.NormalizeOrigin(t.CurrentUrl), origin, StringComparison.OrdinalIgnoreCase);
+                return false;
+            });
+
+            if (existingIndex >= 0)
+            {
+                SwitchToTab(existingIndex);
+                return;
+            }
+
+            if (ActiveTab is { IsShowingHome: true } active)
+            {
+                active.IsStandalone = isStandalone;
+                NavigateInTab(active, url);
+                return;
+            }
+
+            OpenUrlInNewTab(url, isStandalone);
         }
 
         protected override void OnResume()
         {
             base.OnResume();
-            try { _webView?.OnResume(); } catch { }
+            var tab = ActiveTab;
+            if (tab != null && !tab.IsShowingHome)
+            {
+                try { tab.WebView?.OnResume(); } catch { }
+            }
             UpdateNip07StatusIndicators();
-            if (_showingHome)
+            if (tab?.IsShowingHome == true)
                 RefreshHomeContent();
         }
 
         protected override void OnPause()
         {
-            try { _webView?.OnPause(); } catch { }
+            SaveTabSession();
+            try { ActiveTab?.WebView?.OnPause(); } catch { }
             try { CookieManager.Instance?.Flush(); } catch { }
             base.OnPause();
         }
@@ -135,25 +269,19 @@ namespace nokandro
                 _fileUploadCallback = null;
             }
             catch { }
-            try { _nip07Bridge?.Dispose(); } catch { }
-            _nip07Bridge = null;
-            try
+
+            foreach (var tab in _tabs.ToList())
             {
-                if (_webView != null)
-                {
-                    _webView.StopLoading();
-                    (_webView.Parent as ViewGroup)?.RemoveView(_webView);
-                    _webView.Destroy();
-                    _webView = null;
-                }
+                DisposeTab(tab);
             }
-            catch { }
+            _tabs.Clear();
+            _activeTabIndex = -1;
             base.OnDestroy();
         }
 
         private void BindViews()
         {
-            _webView = FindViewById<WebView>(Resource.Id.browserWebView);
+            _webViewContainer = FindViewById<FrameLayout>(Resource.Id.browserWebViewContainer);
             _homeView = FindViewById<View>(Resource.Id.browserHomeView);
             _urlEditOverlay = FindViewById<View>(Resource.Id.urlEditOverlay);
             _urlEditInput = FindViewById<EditText>(Resource.Id.urlEditInput);
@@ -165,7 +293,8 @@ namespace nokandro
             _btnBack = FindViewById<ImageButton>(Resource.Id.btnBack);
             _btnForward = FindViewById<ImageButton>(Resource.Id.btnForward);
             _btnReloadStop = FindViewById<ImageButton>(Resource.Id.btnReloadStop);
-            _btnHome = FindViewById<ImageButton>(Resource.Id.btnHome);
+            _btnTabs = FindViewById<View>(Resource.Id.btnTabs);
+            _txtTabCount = FindViewById<TextView>(Resource.Id.txtTabCount);
             _btnMenu = FindViewById<ImageButton>(Resource.Id.btnMenu);
             _urlPillContainer = FindViewById<View>(Resource.Id.urlPillContainer);
             _urlLockIcon = FindViewById<ImageView>(Resource.Id.urlLockIcon);
@@ -175,11 +304,33 @@ namespace nokandro
             _homeNip07Text = FindViewById<TextView>(Resource.Id.homeNip07Text);
         }
 
-        private void ConfigureWebView()
+        private void ResolveDefaultUserAgent()
         {
-            if (_webView == null) return;
+            try
+            {
+                var defaultUa = WebSettings.GetDefaultUserAgent(this) ?? "";
+                _mobileUserAgent = defaultUa.Replace("; wv", "", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                _mobileUserAgent = "";
+            }
+        }
 
-            var settings = _webView.Settings;
+        private WebView EnsureTabWebView(BrowserTab tab)
+        {
+            if (tab.WebView != null)
+                return tab.WebView;
+
+            var webView = new WebView(this)
+            {
+                LayoutParameters = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MatchParent,
+                    ViewGroup.LayoutParams.MatchParent),
+                Visibility = ViewStates.Gone
+            };
+
+            var settings = webView.Settings;
             settings.JavaScriptEnabled = true;
             settings.DomStorageEnabled = true;
             settings.DatabaseEnabled = true;
@@ -192,32 +343,232 @@ namespace nokandro
             settings.JavaScriptCanOpenWindowsAutomatically = false;
             settings.SetSupportMultipleWindows(false);
 
-            var defaultUa = settings.UserAgentString ?? "";
-            _mobileUserAgent = defaultUa.Replace("; wv", "", StringComparison.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(_mobileUserAgent))
+            {
+                var defaultUa = settings.UserAgentString ?? "";
+                _mobileUserAgent = defaultUa.Replace("; wv", "", StringComparison.OrdinalIgnoreCase);
+            }
             settings.UserAgentString = _isDesktopMode ? DesktopUserAgent : _mobileUserAgent;
 
             try
             {
                 var cookieMgr = CookieManager.Instance;
                 cookieMgr?.SetAcceptCookie(true);
-                cookieMgr?.SetAcceptThirdPartyCookies(_webView, true);
+                cookieMgr?.SetAcceptThirdPartyCookies(webView, true);
             }
             catch { }
 
-            _nip07Bridge = new Nip07Bridge(
+            var bridge = new Nip07Bridge(
                 this,
-                _webView,
+                webView,
                 ShowApprovalBottomSheetAsync,
                 origin =>
                 {
-                    _activeNip07Origins.Add(origin);
-                    RunOnUiThread(UpdateNip07StatusIndicators);
+                    tab.ActiveNip07Origins.Add(origin);
+                    if (ReferenceEquals(tab, ActiveTab))
+                        RunOnUiThread(UpdateNip07StatusIndicators);
                 });
             // Must attach before any LoadUrl call so document-start script runs before page scripts.
-            _nip07Bridge.Attach();
+            bridge.Attach();
 
-            _webView.SetWebViewClient(new BrowserWebViewClient(this));
-            _webView.SetWebChromeClient(new BrowserWebChromeClient(this));
+            webView.SetWebViewClient(new BrowserWebViewClient(this, tab));
+            webView.SetWebChromeClient(new BrowserWebChromeClient(this, tab));
+
+            tab.WebView = webView;
+            tab.Bridge = bridge;
+            _webViewContainer?.AddView(webView);
+            return webView;
+        }
+
+        private BrowserTab CreateTab(bool select = true, bool isStandalone = false)
+        {
+            if (_tabs.Count >= MaxTabs)
+            {
+                Toast.MakeText(this, $"Maximum {MaxTabs} tabs open", ToastLength.Short)?.Show();
+                return ActiveTab ?? _tabs[^1];
+            }
+
+            var tab = new BrowserTab(_nextTabId++)
+            {
+                IsStandalone = isStandalone,
+                IsShowingHome = true
+            };
+            _tabs.Add(tab);
+            UpdateTabCountBadge();
+
+            if (select)
+                SwitchToTab(_tabs.Count - 1);
+            else
+                SaveTabSession();
+
+            return tab;
+        }
+
+        private void SwitchToTab(int index)
+        {
+            if (index < 0 || index >= _tabs.Count) return;
+
+            var prev = ActiveTab;
+            var next = _tabs[index];
+            if (prev != null && !ReferenceEquals(prev, next))
+            {
+                try { prev.WebView?.OnPause(); } catch { }
+                if (prev.WebView != null)
+                    prev.WebView.Visibility = ViewStates.Gone;
+            }
+
+            _activeTabIndex = index;
+
+            foreach (var t in _tabs)
+            {
+                if (!ReferenceEquals(t, next) && t.WebView != null)
+                    t.WebView.Visibility = ViewStates.Gone;
+            }
+
+            SyncUiToActiveTab();
+            UpdateTabCountBadge();
+            SaveTabSession();
+        }
+
+        private void OpenUrlInNewTab(string url, bool isStandalone = false)
+        {
+            if (_tabs.Count >= MaxTabs)
+            {
+                Toast.MakeText(this, $"Maximum {MaxTabs} tabs open", ToastLength.Short)?.Show();
+                var current = ActiveTab ?? _tabs[^1];
+                NavigateInTab(current, url);
+                return;
+            }
+
+            var tab = CreateTab(select: true, isStandalone: isStandalone);
+            NavigateInTab(tab, url);
+        }
+
+        private void CloseTab(int index)
+        {
+            if (index < 0 || index >= _tabs.Count) return;
+            var tab = _tabs[index];
+            var wasActive = index == _activeTabIndex;
+
+            _tabs.RemoveAt(index);
+            DisposeTab(tab);
+
+            if (_tabs.Count == 0)
+            {
+                _activeTabIndex = -1;
+                var fresh = CreateTab(select: true);
+                ShowHomeInTab(fresh);
+                return;
+            }
+
+            if (wasActive)
+            {
+                var newIndex = Math.Min(index, _tabs.Count - 1);
+                _activeTabIndex = -1;
+                SwitchToTab(newIndex);
+            }
+            else if (index < _activeTabIndex)
+            {
+                _activeTabIndex--;
+                UpdateTabCountBadge();
+            }
+            else
+            {
+                UpdateTabCountBadge();
+            }
+            SaveTabSession();
+        }
+
+        private void CloseAllTabs()
+        {
+            foreach (var tab in _tabs.ToList())
+                DisposeTab(tab);
+            _tabs.Clear();
+            _activeTabIndex = -1;
+
+            var fresh = CreateTab(select: true);
+            ShowHomeInTab(fresh);
+            SaveTabSession();
+        }
+
+        private static void DisposeTab(BrowserTab tab)
+        {
+            try { tab.Bridge?.Dispose(); } catch { }
+            tab.Bridge = null;
+            try
+            {
+                if (tab.WebView != null)
+                {
+                    tab.WebView.StopLoading();
+                    (tab.WebView.Parent as ViewGroup)?.RemoveView(tab.WebView);
+                    tab.WebView.Destroy();
+                    tab.WebView = null;
+                }
+            }
+            catch { }
+        }
+
+        private void SyncUiToActiveTab()
+        {
+            var tab = ActiveTab;
+            if (tab == null) return;
+
+            if (tab.IsShowingHome)
+            {
+                try { tab.WebView?.OnPause(); } catch { }
+                if (tab.WebView != null) tab.WebView.Visibility = ViewStates.Gone;
+                if (_webViewContainer != null) _webViewContainer.Visibility = ViewStates.Gone;
+                if (_homeView != null) _homeView.Visibility = ViewStates.Visible;
+                if (_progressBar != null) _progressBar.Visibility = ViewStates.Invisible;
+                if (_urlDomainText != null) _urlDomainText.Text = "Search or URL";
+                if (_urlLockIcon != null)
+                {
+                    _urlLockIcon.Alpha = 0.45f;
+                    try { _urlLockIcon.SetColorFilter(new Color(ContextCompat.GetColor(this, Resource.Color.on_surface_variant))); } catch { }
+                }
+                if (_btnReloadStop != null) _btnReloadStop.Visibility = ViewStates.Gone;
+                UpdateNavButtons();
+                UpdateNip07StatusIndicators();
+                RefreshHomeContent();
+            }
+            else
+            {
+                var needsInitialLoad = tab.WebView == null && !string.IsNullOrEmpty(tab.CurrentUrl);
+                var wv = EnsureTabWebView(tab);
+                if (_homeView != null) _homeView.Visibility = ViewStates.Gone;
+                if (_webViewContainer != null) _webViewContainer.Visibility = ViewStates.Visible;
+                wv.Visibility = ViewStates.Visible;
+                try { wv.OnResume(); } catch { }
+
+                if (needsInitialLoad)
+                {
+                    tab.IsLoading = true;
+                    tab.LastProgress = 0;
+                    wv.LoadUrl(tab.CurrentUrl!);
+                }
+
+                if (_btnReloadStop != null)
+                {
+                    _btnReloadStop.Visibility = ViewStates.Visible;
+                    _btnReloadStop.SetImageResource(tab.IsLoading ? Resource.Drawable.ic_browser_close : Resource.Drawable.ic_browser_refresh);
+                }
+                if (_progressBar != null)
+                {
+                    _progressBar.Progress = tab.LastProgress;
+                    _progressBar.Visibility = tab.IsLoading && tab.LastProgress < 100 ? ViewStates.Visible : ViewStates.Invisible;
+                }
+
+                UpdateUrlBarDisplay(tab.CurrentUrl);
+                UpdateNavButtons();
+                UpdateNip07StatusIndicators();
+            }
+        }
+
+        private void UpdateTabCountBadge()
+        {
+            if (_txtTabCount == null) return;
+            var count = Math.Max(1, _tabs.Count);
+            _txtTabCount.Text = count > 99 ? "∞" : count.ToString();
         }
 
         private void WireUiEvents()
@@ -226,10 +577,12 @@ namespace nokandro
             {
                 _btnBack.Click += (s, e) =>
                 {
-                    if (_webView != null && !_showingHome && _webView.CanGoBack())
-                        _webView.GoBack();
-                    else if (!_showingHome && !_isStandalone)
-                        ShowHomeView();
+                    var tab = ActiveTab;
+                    if (tab == null) return;
+                    if (!tab.IsShowingHome && tab.WebView?.CanGoBack() == true)
+                        tab.WebView.GoBack();
+                    else if (!tab.IsShowingHome && !tab.IsStandalone)
+                        ShowHomeInTab(tab);
                 };
             }
 
@@ -237,10 +590,15 @@ namespace nokandro
             {
                 _btnForward.Click += (s, e) =>
                 {
-                    if (_webView != null && _webView.CanGoForward())
+                    var tab = ActiveTab;
+                    if (tab?.WebView?.CanGoForward() == true)
                     {
-                        if (_showingHome) ShowWebView();
-                        _webView.GoForward();
+                        if (tab.IsShowingHome)
+                        {
+                            tab.IsShowingHome = false;
+                            SyncUiToActiveTab();
+                        }
+                        tab.WebView.GoForward();
                     }
                 };
             }
@@ -249,17 +607,31 @@ namespace nokandro
             {
                 _btnReloadStop.Click += (s, e) =>
                 {
-                    if (_showingHome || _webView == null) return;
-                    if (_isLoading)
-                        _webView.StopLoading();
+                    var tab = ActiveTab;
+                    if (tab == null || tab.IsShowingHome || tab.WebView == null) return;
+                    if (tab.IsLoading)
+                        tab.WebView.StopLoading();
                     else
-                        _webView.Reload();
+                        tab.WebView.Reload();
                 };
             }
 
-            if (_btnHome != null)
+            if (_btnTabs != null)
             {
-                _btnHome.Click += (s, e) => ShowHomeView();
+                _btnTabs.Click += (s, e) => ShowTabsBottomSheet();
+                _btnTabs.LongClick += (s, e) =>
+                {
+                    if (_tabs.Count < MaxTabs)
+                    {
+                        var tab = CreateTab(select: true);
+                        ShowHomeInTab(tab);
+                        Toast.MakeText(this, "New tab", ToastLength.Short)?.Show();
+                    }
+                    else
+                    {
+                        Toast.MakeText(this, $"Maximum {MaxTabs} tabs open", ToastLength.Short)?.Show();
+                    }
+                };
             }
 
             if (_btnMenu != null)
@@ -272,8 +644,9 @@ namespace nokandro
                 _urlPillContainer.Click += (s, e) => OpenUrlEditOverlay();
                 _urlPillContainer.LongClick += (s, e) =>
                 {
-                    if (!_showingHome && !string.IsNullOrEmpty(_currentUrl))
-                        ShowSitePermissionsDialog(_currentUrl);
+                    var tab = ActiveTab;
+                    if (tab != null && !tab.IsShowingHome && !string.IsNullOrEmpty(tab.CurrentUrl))
+                        ShowSitePermissionsDialog(tab.CurrentUrl);
                 };
             }
 
@@ -281,8 +654,9 @@ namespace nokandro
             {
                 _urlLockIcon.Click += (s, e) =>
                 {
-                    if (!_showingHome && !string.IsNullOrEmpty(_currentUrl))
-                        ShowSitePermissionsDialog(_currentUrl);
+                    var tab = ActiveTab;
+                    if (tab != null && !tab.IsShowingHome && !string.IsNullOrEmpty(tab.CurrentUrl))
+                        ShowSitePermissionsDialog(tab.CurrentUrl);
                 };
             }
 
@@ -353,14 +727,15 @@ namespace nokandro
                 CloseUrlEditOverlay();
                 return;
             }
-            if (!_showingHome && _webView != null && _webView.CanGoBack())
+            var tab = ActiveTab;
+            if (tab != null && !tab.IsShowingHome && tab.WebView?.CanGoBack() == true)
             {
-                _webView.GoBack();
+                tab.WebView.GoBack();
                 return;
             }
-            if (!_showingHome && !_isStandalone)
+            if (tab != null && !tab.IsShowingHome && !tab.IsStandalone)
             {
-                ShowHomeView();
+                ShowHomeInTab(tab);
                 return;
             }
             Finish();
@@ -369,8 +744,9 @@ namespace nokandro
         private void OpenUrlEditOverlay()
         {
             if (_urlEditOverlay == null || _urlEditInput == null) return;
+            var tab = ActiveTab;
             _urlEditOverlay.Visibility = ViewStates.Visible;
-            _urlEditInput.Text = _showingHome ? "" : (_currentUrl ?? "");
+            _urlEditInput.Text = tab == null || tab.IsShowingHome ? "" : (tab.CurrentUrl ?? "");
             _urlEditInput.RequestFocus();
             _urlEditInput.SelectAll();
             ShowKeyboard(_urlEditInput);
@@ -384,27 +760,12 @@ namespace nokandro
                 HideKeyboard(_urlEditInput);
         }
 
-        private void ShowHomeView()
+        private void ShowHomeInTab(BrowserTab tab)
         {
-            _showingHome = true;
-            if (_homeView != null) _homeView.Visibility = ViewStates.Visible;
-            if (_webView != null) _webView.Visibility = ViewStates.Gone;
-            if (_progressBar != null) _progressBar.Visibility = ViewStates.Invisible;
-            if (_urlDomainText != null) _urlDomainText.Text = "Search or URL";
-            if (_btnReloadStop != null) _btnReloadStop.Visibility = ViewStates.Gone;
-            UpdateNavButtons();
-            UpdateNip07StatusIndicators();
-            RefreshHomeContent();
-        }
-
-        private void ShowWebView()
-        {
-            _showingHome = false;
-            if (_homeView != null) _homeView.Visibility = ViewStates.Gone;
-            if (_webView != null) _webView.Visibility = ViewStates.Visible;
-            if (_btnReloadStop != null) _btnReloadStop.Visibility = ViewStates.Visible;
-            UpdateNavButtons();
-            UpdateNip07StatusIndicators();
+            tab.IsShowingHome = true;
+            if (ReferenceEquals(tab, ActiveTab))
+                SyncUiToActiveTab();
+            SaveTabSession();
         }
 
         private void NavigateFromUserInput(string? raw)
@@ -415,18 +776,25 @@ namespace nokandro
                 Toast.MakeText(this, "Enter a valid http(s) URL", ToastLength.Short)?.Show();
                 return;
             }
-            NavigateTo(normalized);
+            var tab = ActiveTab ?? CreateTab(select: true);
+            NavigateInTab(tab, normalized);
         }
 
-        private void NavigateTo(string url)
+        private void NavigateInTab(BrowserTab tab, string url)
         {
-            if (_webView == null) return;
-            _currentUrl = url;
-            _currentTitle = null;
-            _currentFavicon = null;
-            UpdateUrlBarDisplay(url);
-            ShowWebView();
-            _webView.LoadUrl(url);
+            var wv = EnsureTabWebView(tab);
+            tab.CurrentUrl = url;
+            tab.CurrentTitle = null;
+            tab.CurrentFavicon = null;
+            tab.IsShowingHome = false;
+            tab.IsLoading = true;
+            tab.LastProgress = 0;
+
+            if (ReferenceEquals(tab, ActiveTab))
+                SyncUiToActiveTab();
+
+            SaveTabSession();
+            wv.LoadUrl(url);
         }
 
         private void UpdateUrlBarDisplay(string? url)
@@ -453,8 +821,9 @@ namespace nokandro
 
         private void UpdateNavButtons()
         {
-            var canBack = !_showingHome && ((_webView?.CanGoBack() ?? false) || !_isStandalone);
-            var canForward = _webView?.CanGoForward() ?? false;
+            var tab = ActiveTab;
+            var canBack = tab != null && !tab.IsShowingHome && ((tab.WebView?.CanGoBack() ?? false) || !tab.IsStandalone);
+            var canForward = tab?.WebView?.CanGoForward() ?? false;
             if (_btnBack != null)
             {
                 _btnBack.Enabled = canBack;
@@ -479,9 +848,10 @@ namespace nokandro
 
             if (_urlNip07Dot != null)
             {
-                var origin = _showingHome ? null : Nip07PermissionStore.NormalizeOrigin(_currentUrl);
-                var originAuthorized = origin != null
-                    && (_activeNip07Origins.Contains(origin) || Nip07PermissionStore.HasAnyGrantForOrigin(this, origin));
+                var tab = ActiveTab;
+                var origin = tab == null || tab.IsShowingHome ? null : Nip07PermissionStore.NormalizeOrigin(tab.CurrentUrl);
+                var originAuthorized = origin != null && tab != null
+                    && (tab.ActiveNip07Origins.Contains(origin) || Nip07PermissionStore.HasAnyGrantForOrigin(this, origin));
                 _urlNip07Dot.SetBackgroundResource(
                     originAuthorized && hasKey ? Resource.Drawable.bg_online_dot : Resource.Drawable.bg_stopped_dot);
             }
@@ -530,7 +900,7 @@ namespace nokandro
                         var lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
                         if (i % columns > 0) lp.LeftMargin = (int)(6 * density);
                         tile.LayoutParameters = lp;
-                        row!.AddView(tile);
+                        row?.AddView(tile);
                     }
 
                     // Fill trailing slots so tiles keep uniform width
@@ -597,10 +967,7 @@ namespace nokandro
                 ViewGroup.LayoutParams.MatchParent,
                 ViewGroup.LayoutParams.MatchParent);
 
-            var iconIv = new ImageView(this)
-            {
-                Visibility = ViewStates.Gone
-            };
+            var iconIv = new ImageView(this) { Visibility = ViewStates.Gone };
             iconIv.SetScaleType(ImageView.ScaleType.CenterCrop);
             iconIv.LayoutParameters = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MatchParent,
@@ -623,7 +990,11 @@ namespace nokandro
             label.SetTextColor(DialogHelper.OnSurfaceColor(this));
             tile.AddView(label);
 
-            tile.Click += (s, e) => NavigateTo(item.Url);
+            tile.Click += (s, e) =>
+            {
+                var tab = ActiveTab ?? CreateTab(select: true);
+                NavigateInTab(tab, item.Url);
+            };
             tile.LongClick += (s, e) =>
             {
                 var dlg = DialogHelper.CreateBuilder(this)
@@ -729,7 +1100,451 @@ namespace nokandro
             };
             row.AddView(removeBtn);
 
-            row.Click += (s, e) => NavigateTo(item.Url);
+            row.Click += (s, e) =>
+            {
+                var tab = ActiveTab ?? CreateTab(select: true);
+                NavigateInTab(tab, item.Url);
+            };
+            return row;
+        }
+
+        private void ShowTabsBottomSheet()
+        {
+            var sheet = new BottomSheetDialog(this);
+            var view = LayoutInflater.From(this)?.Inflate(Resource.Layout.bottom_sheet_browser_tabs, null);
+            if (view == null) return;
+            sheet.SetContentView(view);
+            MakeSheetBackgroundTransparent(sheet);
+
+            var countTv = view.FindViewById<TextView>(Resource.Id.tabsCountText);
+            var container = view.FindViewById<LinearLayout>(Resource.Id.tabsListContainer);
+            var btnNew = view.FindViewById<MaterialButton>(Resource.Id.btnNewTab);
+            var btnCloseAll = view.FindViewById<MaterialButton>(Resource.Id.btnCloseAllTabs);
+
+            void Populate()
+            {
+                if (container == null) return;
+                container.RemoveAllViews();
+                if (countTv != null) countTv.Text = $"{_tabs.Count} / {MaxTabs}";
+
+                var density = Resources?.DisplayMetrics?.Density ?? 1f;
+                for (int i = 0; i < _tabs.Count; i++)
+                {
+                    var tabIndex = i;
+                    var tab = _tabs[i];
+                    var isActive = tabIndex == _activeTabIndex;
+
+                    var row = new LinearLayout(this)
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Clickable = true,
+                        Focusable = true
+                    };
+                    row.SetGravity(GravityFlags.CenterVertical);
+                    row.SetBackgroundResource(isActive ? Resource.Drawable.bg_browser_tab_active : Resource.Drawable.bg_code_box);
+                    row.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+                    {
+                        BottomMargin = (int)(8 * density)
+                    };
+                    row.SetPadding((int)(12 * density), (int)(10 * density), (int)(6 * density), (int)(10 * density));
+
+                    var iconFrame = new FrameLayout(this);
+                    var iconSize = (int)(28 * density);
+                    iconFrame.LayoutParameters = new LinearLayout.LayoutParams(iconSize, iconSize)
+                    {
+                        RightMargin = (int)(10 * density)
+                    };
+
+                    if (tab.IsShowingHome || string.IsNullOrEmpty(tab.CurrentUrl))
+                    {
+                        var homeIv = new ImageView(this);
+                        homeIv.SetImageResource(Resource.Drawable.ic_globe);
+                        homeIv.SetColorFilter(DialogHelper.PrimaryColor(this));
+                        homeIv.SetPadding((int)(3 * density), (int)(3 * density), (int)(3 * density), (int)(3 * density));
+                        homeIv.LayoutParameters = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
+                        iconFrame.AddView(homeIv);
+                    }
+                    else
+                    {
+                        var host = Nip07PermissionStore.FormatDisplayHost(tab.CurrentUrl);
+                        var fallbackTv = new TextView(this)
+                        {
+                            Text = string.IsNullOrEmpty(host) ? "N" : host[..1].ToUpperInvariant(),
+                            TextSize = 12f,
+                            Gravity = GravityFlags.Center
+                        };
+                        fallbackTv.SetBackgroundResource(Resource.Drawable.bg_avatar_circle);
+                        fallbackTv.SetTextColor(DialogHelper.OnPrimaryColor(this));
+                        fallbackTv.LayoutParameters = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
+
+                        var iconIv = new ImageView(this) { Visibility = ViewStates.Gone };
+                        iconIv.SetScaleType(ImageView.ScaleType.CenterCrop);
+                        iconIv.LayoutParameters = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
+
+                        iconFrame.AddView(fallbackTv);
+                        iconFrame.AddView(iconIv);
+
+                        if (tab.CurrentFavicon != null && !tab.CurrentFavicon.IsRecycled)
+                        {
+                            iconIv.SetImageBitmap(tab.CurrentFavicon);
+                            iconIv.Visibility = ViewStates.Visible;
+                            fallbackTv.Visibility = ViewStates.Gone;
+                        }
+                        else
+                        {
+                            ClientIconLoader.LoadIcon(this, iconIv, fallbackTv, null, tab.CurrentTitle, null, tab.CurrentUrl);
+                        }
+                    }
+
+                    row.AddView(iconFrame);
+
+                    var textCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
+                    textCol.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+
+                    var displayTitle = tab.IsShowingHome
+                        ? "New Tab"
+                        : (!string.IsNullOrWhiteSpace(tab.CurrentTitle)
+                            ? tab.CurrentTitle
+                            : Nip07PermissionStore.FormatDisplayHost(tab.CurrentUrl));
+                    var displaySub = tab.IsShowingHome
+                        ? "Bookmarks & History"
+                        : Nip07PermissionStore.FormatDisplayHost(tab.CurrentUrl);
+
+                    var titleTv = new TextView(this)
+                    {
+                        Text = displayTitle,
+                        TextSize = 13.5f,
+                        Ellipsize = TextUtils.TruncateAt.End
+                    };
+                    titleTv.SetSingleLine(true);
+                    titleTv.SetTypeface(isActive ? Typeface.DefaultBold : Typeface.Default, isActive ? TypefaceStyle.Bold : TypefaceStyle.Normal);
+                    titleTv.SetTextColor(DialogHelper.OnSurfaceColor(this));
+                    textCol.AddView(titleTv);
+
+                    var subTv = new TextView(this)
+                    {
+                        Text = displaySub,
+                        TextSize = 11f,
+                        Ellipsize = TextUtils.TruncateAt.End
+                    };
+                    subTv.SetSingleLine(true);
+                    subTv.SetTextColor(DialogHelper.OnSurfaceVariantColor(this));
+                    textCol.AddView(subTv);
+
+                    row.AddView(textCol);
+
+                    var closeBtn = new ImageButton(this)
+                    {
+                        ContentDescription = "Close tab"
+                    };
+                    var btnSz = (int)(36 * density);
+                    closeBtn.LayoutParameters = new LinearLayout.LayoutParams(btnSz, btnSz);
+                    closeBtn.SetPadding((int)(9 * density), (int)(9 * density), (int)(9 * density), (int)(9 * density));
+                    closeBtn.SetImageResource(Resource.Drawable.ic_browser_close);
+                    closeBtn.SetColorFilter(DialogHelper.OnSurfaceVariantColor(this));
+                    closeBtn.SetBackgroundColor(Color.Transparent);
+                    closeBtn.Click += (s, e) =>
+                    {
+                        CloseTab(tabIndex);
+                        Populate();
+                    };
+                    row.AddView(closeBtn);
+
+                    row.Click += (s, e) =>
+                    {
+                        sheet.Dismiss();
+                        SwitchToTab(tabIndex);
+                    };
+
+                    container.AddView(row);
+                }
+            }
+
+            if (btnNew != null)
+            {
+                btnNew.Enabled = _tabs.Count < MaxTabs;
+                btnNew.Click += (s, e) =>
+                {
+                    sheet.Dismiss();
+                    if (_tabs.Count < MaxTabs)
+                    {
+                        var newTab = CreateTab(select: true);
+                        ShowHomeInTab(newTab);
+                    }
+                    else
+                    {
+                        Toast.MakeText(this, $"Maximum {MaxTabs} tabs open", ToastLength.Short)?.Show();
+                    }
+                };
+            }
+
+            if (btnCloseAll != null)
+            {
+                btnCloseAll.Click += (s, e) =>
+                {
+                    sheet.Dismiss();
+                    CloseAllTabs();
+                };
+            }
+
+            Populate();
+            sheet.Show();
+        }
+
+        private void ShowBookmarksBottomSheet()
+        {
+            var sheet = new BottomSheetDialog(this);
+            var view = LayoutInflater.From(this)?.Inflate(Resource.Layout.bottom_sheet_browser_list, null);
+            if (view == null) return;
+            sheet.SetContentView(view);
+            MakeSheetBackgroundTransparent(sheet);
+
+            var titleTv = view.FindViewById<TextView>(Resource.Id.browserListTitle);
+            var actionBtn = view.FindViewById<MaterialButton>(Resource.Id.browserListActionBtn);
+            var emptyTv = view.FindViewById<TextView>(Resource.Id.browserListEmptyText);
+            var container = view.FindViewById<LinearLayout>(Resource.Id.browserListContainer);
+
+            if (titleTv != null) titleTv.Text = "Bookmarks";
+
+            void Populate()
+            {
+                if (container == null || emptyTv == null) return;
+                container.RemoveAllViews();
+
+                var active = ActiveTab;
+                var canBookmarkCurrent = active != null
+                    && !active.IsShowingHome
+                    && !string.IsNullOrWhiteSpace(active.CurrentUrl)
+                    && !BrowserBookmarkStore.IsBookmarked(this, active.CurrentUrl);
+
+                if (actionBtn != null)
+                {
+                    actionBtn.Visibility = canBookmarkCurrent ? ViewStates.Visible : ViewStates.Gone;
+                    actionBtn.Text = "Bookmark page";
+                }
+
+                var bookmarks = BrowserBookmarkStore.GetBookmarks(this);
+                emptyTv.Visibility = bookmarks.Count == 0 ? ViewStates.Visible : ViewStates.Gone;
+                emptyTv.Text = "No bookmarks saved yet.";
+
+                var density = Resources?.DisplayMetrics?.Density ?? 1f;
+                foreach (var item in bookmarks)
+                {
+                    var rowView = CreateLibrarySheetRow(
+                        item.Title,
+                        item.Url,
+                        density,
+                        onOpen: () =>
+                        {
+                            sheet.Dismiss();
+                            var tab = ActiveTab ?? CreateTab(select: true);
+                            NavigateInTab(tab, item.Url);
+                        },
+                        onOpenNewTab: () =>
+                        {
+                            sheet.Dismiss();
+                            OpenUrlInNewTab(item.Url);
+                        },
+                        onRemove: () =>
+                        {
+                            BrowserBookmarkStore.RemoveBookmark(this, item.Url);
+                            if (ActiveTab?.IsShowingHome == true) RefreshHomeContent();
+                            Populate();
+                        });
+                    container.AddView(rowView);
+                }
+            }
+
+            if (actionBtn != null)
+            {
+                actionBtn.Click += (s, e) =>
+                {
+                    var active = ActiveTab;
+                    if (active != null && !active.IsShowingHome && !string.IsNullOrWhiteSpace(active.CurrentUrl))
+                    {
+                        BrowserBookmarkStore.AddOrUpdateBookmark(this, active.CurrentTitle, active.CurrentUrl);
+                        Toast.MakeText(this, "Bookmarked", ToastLength.Short)?.Show();
+                        Populate();
+                    }
+                };
+            }
+
+            Populate();
+            sheet.Show();
+        }
+
+        private void ShowHistoryBottomSheet()
+        {
+            var sheet = new BottomSheetDialog(this);
+            var view = LayoutInflater.From(this)?.Inflate(Resource.Layout.bottom_sheet_browser_list, null);
+            if (view == null) return;
+            sheet.SetContentView(view);
+            MakeSheetBackgroundTransparent(sheet);
+
+            var titleTv = view.FindViewById<TextView>(Resource.Id.browserListTitle);
+            var actionBtn = view.FindViewById<MaterialButton>(Resource.Id.browserListActionBtn);
+            var emptyTv = view.FindViewById<TextView>(Resource.Id.browserListEmptyText);
+            var container = view.FindViewById<LinearLayout>(Resource.Id.browserListContainer);
+
+            if (titleTv != null) titleTv.Text = "History";
+
+            void Populate()
+            {
+                if (container == null || emptyTv == null) return;
+                container.RemoveAllViews();
+
+                var history = BrowserBookmarkStore.GetHistory(this);
+                if (actionBtn != null)
+                {
+                    actionBtn.Visibility = history.Count > 0 ? ViewStates.Visible : ViewStates.Gone;
+                    actionBtn.Text = "Clear";
+                }
+
+                emptyTv.Visibility = history.Count == 0 ? ViewStates.Visible : ViewStates.Gone;
+                emptyTv.Text = "No browsing history yet.";
+
+                var density = Resources?.DisplayMetrics?.Density ?? 1f;
+                foreach (var item in history)
+                {
+                    var rowView = CreateLibrarySheetRow(
+                        item.Title,
+                        item.Url,
+                        density,
+                        onOpen: () =>
+                        {
+                            sheet.Dismiss();
+                            var tab = ActiveTab ?? CreateTab(select: true);
+                            NavigateInTab(tab, item.Url);
+                        },
+                        onOpenNewTab: () =>
+                        {
+                            sheet.Dismiss();
+                            OpenUrlInNewTab(item.Url);
+                        },
+                        onRemove: () =>
+                        {
+                            BrowserBookmarkStore.RemoveHistoryItem(this, item.Url);
+                            if (ActiveTab?.IsShowingHome == true) RefreshHomeContent();
+                            Populate();
+                        });
+                    container.AddView(rowView);
+                }
+            }
+
+            if (actionBtn != null)
+            {
+                actionBtn.Click += (s, e) =>
+                {
+                    BrowserBookmarkStore.ClearHistory(this);
+                    if (ActiveTab?.IsShowingHome == true) RefreshHomeContent();
+                    Populate();
+                };
+            }
+
+            Populate();
+            sheet.Show();
+        }
+
+        private View CreateLibrarySheetRow(
+            string title,
+            string url,
+            float density,
+            Action onOpen,
+            Action onOpenNewTab,
+            Action onRemove)
+        {
+            var row = new LinearLayout(this)
+            {
+                Orientation = Orientation.Horizontal,
+                Clickable = true,
+                Focusable = true
+            };
+            row.SetGravity(GravityFlags.CenterVertical);
+            row.SetBackgroundResource(Resource.Drawable.bg_code_box);
+            row.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+            {
+                BottomMargin = (int)(6 * density)
+            };
+            row.SetPadding((int)(12 * density), (int)(9 * density), (int)(4 * density), (int)(9 * density));
+
+            var iconFrame = new FrameLayout(this);
+            var size = (int)(28 * density);
+            iconFrame.LayoutParameters = new LinearLayout.LayoutParams(size, size)
+            {
+                RightMargin = (int)(10 * density)
+            };
+
+            var host = Nip07PermissionStore.FormatDisplayHost(url);
+            var fallbackTv = new TextView(this)
+            {
+                Text = string.IsNullOrEmpty(host) ? "N" : host[..1].ToUpperInvariant(),
+                TextSize = 12f,
+                Gravity = GravityFlags.Center
+            };
+            fallbackTv.SetBackgroundResource(Resource.Drawable.bg_avatar_circle);
+            fallbackTv.SetTextColor(DialogHelper.OnPrimaryColor(this));
+            fallbackTv.LayoutParameters = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
+
+            var iconIv = new ImageView(this) { Visibility = ViewStates.Gone };
+            iconIv.SetScaleType(ImageView.ScaleType.CenterCrop);
+            iconIv.LayoutParameters = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
+
+            iconFrame.AddView(fallbackTv);
+            iconFrame.AddView(iconIv);
+            row.AddView(iconFrame);
+            ClientIconLoader.LoadIcon(this, iconIv, fallbackTv, null, title, null, url);
+
+            var textCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            textCol.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+
+            var titleTv = new TextView(this)
+            {
+                Text = string.IsNullOrWhiteSpace(title) ? host : title,
+                TextSize = 13.5f,
+                Ellipsize = TextUtils.TruncateAt.End
+            };
+            titleTv.SetSingleLine(true);
+            titleTv.SetTextColor(DialogHelper.OnSurfaceColor(this));
+            textCol.AddView(titleTv);
+
+            var urlTv = new TextView(this)
+            {
+                Text = host,
+                TextSize = 11f,
+                Ellipsize = TextUtils.TruncateAt.End
+            };
+            urlTv.SetSingleLine(true);
+            urlTv.SetTextColor(DialogHelper.OnSurfaceVariantColor(this));
+            textCol.AddView(urlTv);
+
+            row.AddView(textCol);
+
+            var btnSz = (int)(34 * density);
+            var openNewBtn = new ImageButton(this)
+            {
+                ContentDescription = "Open in new tab"
+            };
+            openNewBtn.LayoutParameters = new LinearLayout.LayoutParams(btnSz, btnSz);
+            openNewBtn.SetPadding((int)(8 * density), (int)(8 * density), (int)(8 * density), (int)(8 * density));
+            openNewBtn.SetImageResource(Resource.Drawable.ic_browser_plus);
+            openNewBtn.SetColorFilter(DialogHelper.OnSurfaceVariantColor(this));
+            openNewBtn.SetBackgroundColor(Color.Transparent);
+            openNewBtn.Click += (s, e) => onOpenNewTab();
+            row.AddView(openNewBtn);
+
+            var removeBtn = new ImageButton(this)
+            {
+                ContentDescription = "Remove"
+            };
+            removeBtn.LayoutParameters = new LinearLayout.LayoutParams(btnSz, btnSz);
+            removeBtn.SetPadding((int)(9 * density), (int)(9 * density), (int)(9 * density), (int)(9 * density));
+            removeBtn.SetImageResource(Resource.Drawable.ic_browser_close);
+            removeBtn.SetColorFilter(DialogHelper.OnSurfaceVariantColor(this));
+            removeBtn.SetBackgroundColor(Color.Transparent);
+            removeBtn.Click += (s, e) => onRemove();
+            row.AddView(removeBtn);
+
+            row.Click += (s, e) => onOpen();
             return row;
         }
 
@@ -757,7 +1572,13 @@ namespace nokandro
                 try
                 {
                     var sheet = new BottomSheetDialog(this);
-                    var view = LayoutInflater.From(this)!.Inflate(Resource.Layout.bottom_sheet_nip07_approval, null)!;
+                    var view = LayoutInflater.From(this)?.Inflate(Resource.Layout.bottom_sheet_nip07_approval, null);
+                    if (view == null)
+                    {
+                        reg.Dispose();
+                        tcs.TrySetResult(Nip07ApprovalDecision.Deny);
+                        return;
+                    }
                     sheet.SetContentView(view);
                     MakeSheetBackgroundTransparent(sheet);
 
@@ -852,23 +1673,80 @@ namespace nokandro
         private void ShowBrowserMenuSheet()
         {
             var sheet = new BottomSheetDialog(this);
-            var view = LayoutInflater.From(this)!.Inflate(Resource.Layout.bottom_sheet_browser_menu, null)!;
+            var view = LayoutInflater.From(this)?.Inflate(Resource.Layout.bottom_sheet_browser_menu, null);
+            if (view == null) return;
             sheet.SetContentView(view);
             MakeSheetBackgroundTransparent(sheet);
 
-            var hasPage = !_showingHome && !string.IsNullOrEmpty(_currentUrl);
+            var active = ActiveTab;
+            var hasPage = active != null && !active.IsShowingHome && !string.IsNullOrEmpty(active.CurrentUrl);
+            var currentUrl = active?.CurrentUrl;
+            var currentTitle = active?.CurrentTitle;
+
             var quickRow = view.FindViewById<View>(Resource.Id.menuQuickActionsRow);
             if (quickRow != null) quickRow.Visibility = hasPage ? ViewStates.Visible : ViewStates.Gone;
 
+            var goHomeRow = view.FindViewById<View>(Resource.Id.menuGoHome);
+            if (goHomeRow != null)
+            {
+                goHomeRow.Visibility = hasPage ? ViewStates.Visible : ViewStates.Gone;
+                goHomeRow.SetOnClickListener(new ClickListener(() =>
+                {
+                    sheet.Dismiss();
+                    if (ActiveTab != null) ShowHomeInTab(ActiveTab);
+                }));
+            }
+
+            view.FindViewById<View>(Resource.Id.menuNewTab)?.SetOnClickListener(new ClickListener(() =>
+            {
+                sheet.Dismiss();
+                if (_tabs.Count < MaxTabs)
+                {
+                    var tab = CreateTab(select: true);
+                    ShowHomeInTab(tab);
+                }
+                else
+                {
+                    Toast.MakeText(this, $"Maximum {MaxTabs} tabs open", ToastLength.Short)?.Show();
+                }
+            }));
+
+            var bmBadge = view.FindViewById<TextView>(Resource.Id.menuBookmarksBadge);
+            if (bmBadge != null) bmBadge.Text = BrowserBookmarkStore.GetBookmarks(this).Count.ToString();
+            view.FindViewById<View>(Resource.Id.menuBookmarks)?.SetOnClickListener(new ClickListener(() =>
+            {
+                sheet.Dismiss();
+                ShowBookmarksBottomSheet();
+            }));
+
+            var histBadge = view.FindViewById<TextView>(Resource.Id.menuHistoryBadge);
+            if (histBadge != null) histBadge.Text = BrowserBookmarkStore.GetHistory(this).Count.ToString();
+            view.FindViewById<View>(Resource.Id.menuHistory)?.SetOnClickListener(new ClickListener(() =>
+            {
+                sheet.Dismiss();
+                ShowHistoryBottomSheet();
+            }));
+
             var addShortcutRow = view.FindViewById<View>(Resource.Id.menuAddShortcut);
-            if (addShortcutRow != null) addShortcutRow.Visibility = hasPage ? ViewStates.Visible : ViewStates.Gone;
+            if (addShortcutRow != null)
+            {
+                addShortcutRow.Visibility = ViewStates.Visible;
+                addShortcutRow.SetOnClickListener(new ClickListener(() =>
+                {
+                    sheet.Dismiss();
+                    if (hasPage && !string.IsNullOrEmpty(currentUrl))
+                        PromptPinShortcut(currentUrl, currentTitle, active?.CurrentFavicon);
+                    else
+                        PromptPinBrowserHomeShortcut();
+                }));
+            }
 
             var permsRow = view.FindViewById<View>(Resource.Id.menuSitePermissions);
             if (permsRow != null) permsRow.Visibility = hasPage ? ViewStates.Visible : ViewStates.Gone;
 
-            if (hasPage && _currentUrl != null)
+            if (hasPage && currentUrl != null)
             {
-                var isBookmarked = BrowserBookmarkStore.IsBookmarked(this, _currentUrl);
+                var isBookmarked = BrowserBookmarkStore.IsBookmarked(this, currentUrl);
                 var bmIcon = view.FindViewById<ImageView>(Resource.Id.menuQuickBookmarkIcon);
                 var bmText = view.FindViewById<TextView>(Resource.Id.menuQuickBookmarkText);
                 if (bmIcon != null)
@@ -883,27 +1761,27 @@ namespace nokandro
                 }
                 if (bmText != null) bmText.Text = isBookmarked ? "Saved" : "Bookmark";
 
-                var permCount = Nip07PermissionStore.GetPermissionsForOrigin(this, _currentUrl).Count;
+                var permCount = Nip07PermissionStore.GetPermissionsForOrigin(this, currentUrl).Count;
                 var badge = view.FindViewById<TextView>(Resource.Id.menuSitePermissionsBadge);
                 if (badge != null) badge.Text = permCount.ToString();
 
                 view.FindViewById<View>(Resource.Id.menuQuickReload)?.SetOnClickListener(new ClickListener(() =>
                 {
                     sheet.Dismiss();
-                    _webView?.Reload();
+                    ActiveTab?.WebView?.Reload();
                 }));
 
                 view.FindViewById<View>(Resource.Id.menuQuickBookmark)?.SetOnClickListener(new ClickListener(() =>
                 {
                     sheet.Dismiss();
-                    if (BrowserBookmarkStore.IsBookmarked(this, _currentUrl))
+                    if (BrowserBookmarkStore.IsBookmarked(this, currentUrl))
                     {
-                        BrowserBookmarkStore.RemoveBookmark(this, _currentUrl);
+                        BrowserBookmarkStore.RemoveBookmark(this, currentUrl);
                         Toast.MakeText(this, "Bookmark removed", ToastLength.Short)?.Show();
                     }
                     else
                     {
-                        BrowserBookmarkStore.AddOrUpdateBookmark(this, _currentTitle, _currentUrl);
+                        BrowserBookmarkStore.AddOrUpdateBookmark(this, currentTitle, currentUrl);
                         Toast.MakeText(this, "Bookmarked", ToastLength.Short)?.Show();
                     }
                 }));
@@ -916,7 +1794,7 @@ namespace nokandro
                         var cm = GetSystemService(ClipboardService) as Android.Content.ClipboardManager;
                         if (cm != null)
                         {
-                            cm.PrimaryClip = ClipData.NewPlainText("URL", _currentUrl);
+                            cm.PrimaryClip = ClipData.NewPlainText("URL", currentUrl);
                             Toast.MakeText(this, "URL copied", ToastLength.Short)?.Show();
                         }
                     }
@@ -926,19 +1804,13 @@ namespace nokandro
                 view.FindViewById<View>(Resource.Id.menuQuickExternal)?.SetOnClickListener(new ClickListener(() =>
                 {
                     sheet.Dismiss();
-                    OpenExternally(_currentUrl);
-                }));
-
-                addShortcutRow?.SetOnClickListener(new ClickListener(() =>
-                {
-                    sheet.Dismiss();
-                    PromptPinShortcut(_currentUrl, _currentTitle);
+                    OpenExternally(currentUrl);
                 }));
 
                 permsRow?.SetOnClickListener(new ClickListener(() =>
                 {
                     sheet.Dismiss();
-                    ShowSitePermissionsDialog(_currentUrl);
+                    ShowSitePermissionsDialog(currentUrl);
                 }));
             }
 
@@ -950,11 +1822,18 @@ namespace nokandro
                 {
                     _isDesktopMode = e.IsChecked;
                     BrowserBookmarkStore.SetDesktopMode(this, _isDesktopMode);
-                    if (_webView != null)
+                    var ua = _isDesktopMode ? DesktopUserAgent : _mobileUserAgent;
+                    foreach (var t in _tabs)
                     {
-                        _webView.Settings.UserAgentString = _isDesktopMode ? DesktopUserAgent : _mobileUserAgent;
-                        if (!_showingHome) _webView.Reload();
+                        try
+                        {
+                            if (t.WebView != null)
+                                t.WebView.Settings.UserAgentString = ua;
+                        }
+                        catch { }
                     }
+                    if (ActiveTab != null && !ActiveTab.IsShowingHome)
+                        ActiveTab.WebView?.Reload();
                 };
             }
 
@@ -973,7 +1852,56 @@ namespace nokandro
             sheet.Show();
         }
 
-        private void PromptPinShortcut(string url, string? pageTitle)
+        private void PromptPinBrowserHomeShortcut()
+        {
+            var input = new EditText(this)
+            {
+                Text = "Browser",
+                Hint = "Shortcut name"
+            };
+            input.SetSingleLine(true);
+            var pad = (int)(16 * (Resources?.DisplayMetrics?.Density ?? 1f));
+            var container = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            container.SetPadding(pad, pad / 2, pad, 0);
+            container.AddView(input);
+
+            var dlg = DialogHelper.CreateBuilder(this)
+                .SetTitle("Add to Home screen")
+                .SetView(container)
+                .SetPositiveButton("Add", (_, _) =>
+                {
+                    var label = string.IsNullOrWhiteSpace(input.Text) ? "Browser" : input.Text.Trim();
+                    try
+                    {
+                        var launchIntent = new Intent(this, typeof(BrowserActivity));
+                        launchIntent.SetAction(ActionOpenBrowser);
+                        launchIntent.AddFlags(Android.Content.ActivityFlags.NewTask | Android.Content.ActivityFlags.SingleTop);
+
+                        var shortcut = new ShortcutInfoCompat.Builder(this, "nip07_browser_home")
+                            .SetShortLabel(label)
+                            .SetLongLabel(label)
+                            .SetIcon(IconCompat.CreateWithResource(this, Resource.Drawable.ic_browser_shortcut))
+                            .SetIntent(launchIntent)
+                            .Build();
+
+                        var pinned = ShortcutManagerCompat.RequestPinShortcut(this, shortcut, null);
+                        Toast.MakeText(
+                            this,
+                            pinned ? "Shortcut requested" : "Launcher does not support pinned shortcuts",
+                            ToastLength.Short)?.Show();
+                    }
+                    catch (Exception ex)
+                    {
+                        Toast.MakeText(this, "Failed to create shortcut: " + ex.Message, ToastLength.Short)?.Show();
+                    }
+                })
+                .SetNegativeButton("Cancel", (_, _) => { })
+                .Create();
+            dlg.Show();
+            DialogHelper.ApplyThemeColors(dlg, this);
+        }
+
+        private void PromptPinShortcut(string url, string? pageTitle, Bitmap? favicon)
         {
             var host = Nip07PermissionStore.FormatDisplayHost(url);
             var defaultLabel = string.IsNullOrWhiteSpace(pageTitle) ? host : pageTitle.Trim();
@@ -996,7 +1924,7 @@ namespace nokandro
                 .SetPositiveButton("Add", (_, _) =>
                 {
                     var label = string.IsNullOrWhiteSpace(input.Text) ? host : input.Text.Trim();
-                    _ = PinShortcutAsync(url, label);
+                    _ = PinShortcutAsync(url, label, favicon);
                 })
                 .SetNegativeButton("Cancel", (_, _) => { })
                 .Create();
@@ -1004,15 +1932,15 @@ namespace nokandro
             DialogHelper.ApplyThemeColors(dlg, this);
         }
 
-        private async Task PinShortcutAsync(string url, string label)
+        private async Task PinShortcutAsync(string url, string label, Bitmap? currentFavicon)
         {
             try
             {
                 Bitmap? bmp = null;
-                if (_currentFavicon != null && !_currentFavicon.IsRecycled
-                    && _currentFavicon.Width >= 32 && _currentFavicon.Height >= 32)
+                if (currentFavicon != null && !currentFavicon.IsRecycled
+                    && currentFavicon.Width >= 32 && currentFavicon.Height >= 32)
                 {
-                    bmp = _currentFavicon;
+                    bmp = currentFavicon;
                 }
                 else
                 {
@@ -1134,7 +2062,8 @@ namespace nokandro
                 .SetNegativeButton("Revoke all", (_, _) =>
                 {
                     Nip07PermissionStore.DeleteAllPermissionsForOrigin(this, origin);
-                    _activeNip07Origins.Remove(origin);
+                    foreach (var t in _tabs)
+                        t.ActiveNip07Origins.Remove(origin);
                     UpdateNip07StatusIndicators();
                     Toast.MakeText(this, $"Revoked permissions for {host}", ToastLength.Short)?.Show();
                 })
@@ -1155,10 +2084,13 @@ namespace nokandro
                         CookieManager.Instance?.RemoveAllCookies(null);
                         CookieManager.Instance?.Flush();
                         WebStorage.Instance?.DeleteAllData();
-                        _webView?.ClearCache(true);
-                        _webView?.ClearHistory();
+                        foreach (var t in _tabs)
+                        {
+                            try { t.WebView?.ClearCache(true); } catch { }
+                            try { t.WebView?.ClearHistory(); } catch { }
+                        }
                         BrowserBookmarkStore.ClearHistory(this);
-                        if (_showingHome) RefreshHomeContent();
+                        if (ActiveTab?.IsShowingHome == true) RefreshHomeContent();
                         Toast.MakeText(this, "Browsing data cleared", ToastLength.Short)?.Show();
                     }
                     catch { }
@@ -1316,7 +2248,13 @@ namespace nokandro
         private sealed class BrowserWebViewClient : WebViewClient
         {
             private readonly BrowserActivity _activity;
-            public BrowserWebViewClient(BrowserActivity activity) => _activity = activity;
+            private readonly BrowserTab _tab;
+
+            public BrowserWebViewClient(BrowserActivity activity, BrowserTab tab)
+            {
+                _activity = activity;
+                _tab = tab;
+            }
 
             public override bool ShouldOverrideUrlLoading(WebView? view, IWebResourceRequest? request)
             {
@@ -1357,36 +2295,46 @@ namespace nokandro
             public override void OnPageStarted(WebView? view, string? url, Bitmap? favicon)
             {
                 base.OnPageStarted(view, url, favicon);
-                _activity._isLoading = true;
-                _activity._currentUrl = url;
-                _activity.UpdateUrlBarDisplay(url);
-                _activity.UpdateNip07StatusIndicators();
-                _activity.UpdateNavButtons();
-                _activity._nip07Bridge?.InjectFallbackIfNeeded();
-                if (_activity._btnReloadStop != null)
-                    _activity._btnReloadStop.SetImageResource(Resource.Drawable.ic_browser_close);
-                if (_activity._progressBar != null && !_activity._showingHome)
-                    _activity._progressBar.Visibility = ViewStates.Visible;
+                _tab.IsLoading = true;
+                _tab.CurrentUrl = url;
+                _tab.Bridge?.InjectFallbackIfNeeded();
+
+                if (ReferenceEquals(_tab, _activity.ActiveTab))
+                {
+                    _activity.UpdateUrlBarDisplay(url);
+                    _activity.UpdateNip07StatusIndicators();
+                    _activity.UpdateNavButtons();
+                    if (_activity._btnReloadStop != null)
+                        _activity._btnReloadStop.SetImageResource(Resource.Drawable.ic_browser_close);
+                    if (_activity._progressBar != null && !_tab.IsShowingHome)
+                        _activity._progressBar.Visibility = ViewStates.Visible;
+                }
             }
 
             public override void OnPageFinished(WebView? view, string? url)
             {
                 base.OnPageFinished(view, url);
-                _activity._isLoading = false;
+                _tab.IsLoading = false;
+                _tab.LastProgress = 100;
                 if (!string.IsNullOrEmpty(url))
                 {
-                    _activity._currentUrl = url;
-                    _activity.UpdateUrlBarDisplay(url);
+                    _tab.CurrentUrl = url;
                     BrowserBookmarkStore.RecordVisit(_activity, view?.Title, url);
                 }
-                _activity._currentTitle = view?.Title;
-                _activity.UpdateNip07StatusIndicators();
-                _activity.UpdateNavButtons();
-                _activity._nip07Bridge?.InjectFallbackIfNeeded();
-                if (_activity._btnReloadStop != null)
-                    _activity._btnReloadStop.SetImageResource(Resource.Drawable.ic_browser_refresh);
-                if (_activity._progressBar != null)
-                    _activity._progressBar.Visibility = ViewStates.Invisible;
+                _tab.CurrentTitle = view?.Title;
+                _tab.Bridge?.InjectFallbackIfNeeded();
+                _activity.SaveTabSession();
+
+                if (ReferenceEquals(_tab, _activity.ActiveTab))
+                {
+                    _activity.UpdateUrlBarDisplay(_tab.CurrentUrl);
+                    _activity.UpdateNip07StatusIndicators();
+                    _activity.UpdateNavButtons();
+                    if (_activity._btnReloadStop != null)
+                        _activity._btnReloadStop.SetImageResource(Resource.Drawable.ic_browser_refresh);
+                    if (_activity._progressBar != null)
+                        _activity._progressBar.Visibility = ViewStates.Invisible;
+                }
             }
 
             public override void DoUpdateVisitedHistory(WebView? view, string? url, bool isReload)
@@ -1394,23 +2342,36 @@ namespace nokandro
                 base.DoUpdateVisitedHistory(view, url, isReload);
                 if (!string.IsNullOrEmpty(url) && !isReload)
                 {
-                    _activity._currentUrl = url;
-                    _activity.UpdateUrlBarDisplay(url);
-                    _activity.UpdateNip07StatusIndicators();
+                    _tab.CurrentUrl = url;
+                    _activity.SaveTabSession();
+                    if (ReferenceEquals(_tab, _activity.ActiveTab))
+                    {
+                        _activity.UpdateUrlBarDisplay(url);
+                        _activity.UpdateNip07StatusIndicators();
+                    }
                 }
-                _activity.UpdateNavButtons();
+                if (ReferenceEquals(_tab, _activity.ActiveTab))
+                    _activity.UpdateNavButtons();
             }
         }
 
         private sealed class BrowserWebChromeClient : WebChromeClient
         {
             private readonly BrowserActivity _activity;
-            public BrowserWebChromeClient(BrowserActivity activity) => _activity = activity;
+            private readonly BrowserTab _tab;
+
+            public BrowserWebChromeClient(BrowserActivity activity, BrowserTab tab)
+            {
+                _activity = activity;
+                _tab = tab;
+            }
 
             public override void OnProgressChanged(WebView? view, int newProgress)
             {
                 base.OnProgressChanged(view, newProgress);
-                if (_activity._progressBar == null || _activity._showingHome) return;
+                _tab.LastProgress = newProgress;
+                if (!ReferenceEquals(_tab, _activity.ActiveTab) || _activity._progressBar == null || _tab.IsShowingHome)
+                    return;
                 _activity._progressBar.Progress = newProgress;
                 _activity._progressBar.Visibility = newProgress >= 100 ? ViewStates.Invisible : ViewStates.Visible;
             }
@@ -1418,10 +2379,11 @@ namespace nokandro
             public override void OnReceivedTitle(WebView? view, string? title)
             {
                 base.OnReceivedTitle(view, title);
-                _activity._currentTitle = title;
-                if (!string.IsNullOrWhiteSpace(_activity._currentUrl) && !string.IsNullOrWhiteSpace(title))
+                _tab.CurrentTitle = title;
+                if (!string.IsNullOrWhiteSpace(_tab.CurrentUrl) && !string.IsNullOrWhiteSpace(title))
                 {
-                    BrowserBookmarkStore.RecordVisit(_activity, title, _activity._currentUrl);
+                    BrowserBookmarkStore.RecordVisit(_activity, title, _tab.CurrentUrl);
+                    _activity.SaveTabSession();
                 }
             }
 
@@ -1430,8 +2392,8 @@ namespace nokandro
                 base.OnReceivedIcon(view, icon);
                 if (icon != null && !icon.IsRecycled)
                 {
-                    _activity._currentFavicon = icon;
-                    ClientIconLoader.CacheWebViewIcon(_activity, view?.Url ?? _activity._currentUrl, icon);
+                    _tab.CurrentFavicon = icon;
+                    ClientIconLoader.CacheWebViewIcon(_activity, view?.Url ?? _tab.CurrentUrl, icon);
                 }
             }
 

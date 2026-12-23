@@ -15,314 +15,473 @@
         android:layout_width="36dp"
         android:layout_height="4dp"
         android:layout_gravity="center_horizontal"
-        android:layout_marginBottom="16dp"
+        android:layout_marginBottom="14dp"
         android:background="@drawable/bg_status_chip" />
 
-    <!-- Top quick-action grid (4 tiles) -->
-    <LinearLayout
-        android:id="@+id/menuQuickActionsRow"
+    <ScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:layout_marginBottom="14dp">
+        android:fadeScrollbars="false">
 
-        <!-- Reload -->
         <LinearLayout
-            android:id="@+id/menuQuickReload"
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginEnd="4dp"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:paddingTop="12dp"
-            android:paddingBottom="10dp"
-            android:background="@drawable/bg_code_box"
-            android:clickable="true"
-            android:focusable="true">
+            android:orientation="vertical">
 
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:src="@drawable/ic_browser_refresh"
-                app:tint="@color/on_surface"
-                android:contentDescription="@null" />
-
-            <TextView
-                android:layout_width="wrap_content"
+            <!-- Top quick-action grid (4 tiles) -->
+            <LinearLayout
+                android:id="@+id/menuQuickActionsRow"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
-                android:text="Reload"
-                android:textSize="11sp"
-                android:textColor="@color/on_surface"
-                android:singleLine="true" />
+                android:orientation="horizontal"
+                android:layout_marginBottom="12dp">
+
+                <!-- Reload -->
+                <LinearLayout
+                    android:id="@+id/menuQuickReload"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="4dp"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingTop="12dp"
+                    android:paddingBottom="10dp"
+                    android:background="@drawable/bg_code_box"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:src="@drawable/ic_browser_refresh"
+                        app:tint="@color/on_surface"
+                        android:contentDescription="@null" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="5dp"
+                        android:text="Reload"
+                        android:textSize="11sp"
+                        android:textColor="@color/on_surface"
+                        android:singleLine="true" />
+                </LinearLayout>
+
+                <!-- Bookmark -->
+                <LinearLayout
+                    android:id="@+id/menuQuickBookmark"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="4dp"
+                    android:layout_marginEnd="4dp"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingTop="12dp"
+                    android:paddingBottom="10dp"
+                    android:background="@drawable/bg_code_box"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        android:id="@+id/menuQuickBookmarkIcon"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:src="@drawable/ic_star_outline"
+                        app:tint="@color/on_surface"
+                        android:contentDescription="@null" />
+
+                    <TextView
+                        android:id="@+id/menuQuickBookmarkText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="5dp"
+                        android:text="Bookmark"
+                        android:textSize="11sp"
+                        android:textColor="@color/on_surface"
+                        android:singleLine="true" />
+                </LinearLayout>
+
+                <!-- Copy URL -->
+                <LinearLayout
+                    android:id="@+id/menuQuickCopy"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="4dp"
+                    android:layout_marginEnd="4dp"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingTop="12dp"
+                    android:paddingBottom="10dp"
+                    android:background="@drawable/bg_code_box"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:src="@drawable/ic_browser_copy"
+                        app:tint="@color/on_surface"
+                        android:contentDescription="@null" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="5dp"
+                        android:text="Copy"
+                        android:textSize="11sp"
+                        android:textColor="@color/on_surface"
+                        android:singleLine="true" />
+                </LinearLayout>
+
+                <!-- External browser -->
+                <LinearLayout
+                    android:id="@+id/menuQuickExternal"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="4dp"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingTop="12dp"
+                    android:paddingBottom="10dp"
+                    android:background="@drawable/bg_code_box"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:src="@drawable/ic_browser_open_external"
+                        app:tint="@color/on_surface"
+                        android:contentDescription="@null" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="5dp"
+                        android:text="External"
+                        android:textSize="11sp"
+                        android:textColor="@color/on_surface"
+                        android:singleLine="true" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Navigation & Library rows -->
+            <LinearLayout
+                android:id="@+id/menuNewTab"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_browser_plus"
+                    app:tint="@color/on_surface_variant"
+                    android:layout_marginEnd="14dp"
+                    android:contentDescription="@null" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="New tab"
+                    android:textSize="14.5sp"
+                    android:textColor="@color/on_surface" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/menuGoHome"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_browser_home"
+                    app:tint="@color/on_surface_variant"
+                    android:layout_marginEnd="14dp"
+                    android:contentDescription="@null" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Home"
+                    android:textSize="14.5sp"
+                    android:textColor="@color/on_surface" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/menuBookmarks"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_star_outline"
+                    app:tint="@color/on_surface_variant"
+                    android:layout_marginEnd="14dp"
+                    android:contentDescription="@null" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Bookmarks"
+                    android:textSize="14.5sp"
+                    android:textColor="@color/on_surface" />
+
+                <TextView
+                    android:id="@+id/menuBookmarksBadge"
+                    style="@style/StatusChipText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingTop="3dp"
+                    android:paddingBottom="3dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/menuHistory"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_browser_history"
+                    app:tint="@color/on_surface_variant"
+                    android:layout_marginEnd="14dp"
+                    android:contentDescription="@null" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="History"
+                    android:textSize="14.5sp"
+                    android:textColor="@color/on_surface" />
+
+                <TextView
+                    android:id="@+id/menuHistoryBadge"
+                    style="@style/StatusChipText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingTop="3dp"
+                    android:paddingBottom="3dp" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="4dp"
+                android:background="@color/outline" />
+
+            <!-- Menu action rows -->
+            <LinearLayout
+                android:id="@+id/menuAddShortcut"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_browser_add_shortcut"
+                    app:tint="@color/on_surface_variant"
+                    android:layout_marginEnd="14dp"
+                    android:contentDescription="@null" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Add to Home screen"
+                    android:textSize="14.5sp"
+                    android:textColor="@color/on_surface" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/menuSitePermissions"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_lock"
+                    app:tint="@color/on_surface_variant"
+                    android:layout_marginEnd="14dp"
+                    android:contentDescription="@null" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="NIP-07 Site Permissions"
+                    android:textSize="14.5sp"
+                    android:textColor="@color/on_surface" />
+
+                <TextView
+                    android:id="@+id/menuSitePermissionsBadge"
+                    style="@style/StatusChipText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingTop="3dp"
+                    android:paddingBottom="3dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/menuDesktopRow"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_globe"
+                    app:tint="@color/on_surface_variant"
+                    android:layout_marginEnd="14dp"
+                    android:contentDescription="@null" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Desktop site"
+                    android:textSize="14.5sp"
+                    android:textColor="@color/on_surface" />
+
+                <Switch
+                    android:id="@+id/menuDesktopSwitch"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="4dp"
+                android:background="@color/outline" />
+
+            <LinearLayout
+                android:id="@+id/menuClearData"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_delete"
+                    app:tint="@color/on_surface_variant"
+                    android:layout_marginEnd="14dp"
+                    android:contentDescription="@null" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Clear browsing data"
+                    android:textSize="14.5sp"
+                    android:textColor="@color/on_surface" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/menuCloseBrowser"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_browser_close"
+                    app:tint="@color/error"
+                    android:layout_marginEnd="14dp"
+                    android:contentDescription="@null" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Close browser"
+                    android:textSize="14.5sp"
+                    android:textColor="@color/error" />
+            </LinearLayout>
+
         </LinearLayout>
-
-        <!-- Bookmark -->
-        <LinearLayout
-            android:id="@+id/menuQuickBookmark"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="4dp"
-            android:layout_marginEnd="4dp"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:paddingTop="12dp"
-            android:paddingBottom="10dp"
-            android:background="@drawable/bg_code_box"
-            android:clickable="true"
-            android:focusable="true">
-
-            <ImageView
-                android:id="@+id/menuQuickBookmarkIcon"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:src="@drawable/ic_star_outline"
-                app:tint="@color/on_surface"
-                android:contentDescription="@null" />
-
-            <TextView
-                android:id="@+id/menuQuickBookmarkText"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
-                android:text="Bookmark"
-                android:textSize="11sp"
-                android:textColor="@color/on_surface"
-                android:singleLine="true" />
-        </LinearLayout>
-
-        <!-- Copy URL -->
-        <LinearLayout
-            android:id="@+id/menuQuickCopy"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="4dp"
-            android:layout_marginEnd="4dp"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:paddingTop="12dp"
-            android:paddingBottom="10dp"
-            android:background="@drawable/bg_code_box"
-            android:clickable="true"
-            android:focusable="true">
-
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:src="@drawable/ic_browser_copy"
-                app:tint="@color/on_surface"
-                android:contentDescription="@null" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
-                android:text="Copy"
-                android:textSize="11sp"
-                android:textColor="@color/on_surface"
-                android:singleLine="true" />
-        </LinearLayout>
-
-        <!-- External browser -->
-        <LinearLayout
-            android:id="@+id/menuQuickExternal"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="4dp"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:paddingTop="12dp"
-            android:paddingBottom="10dp"
-            android:background="@drawable/bg_code_box"
-            android:clickable="true"
-            android:focusable="true">
-
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:src="@drawable/ic_browser_open_external"
-                app:tint="@color/on_surface"
-                android:contentDescription="@null" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
-                android:text="External"
-                android:textSize="11sp"
-                android:textColor="@color/on_surface"
-                android:singleLine="true" />
-        </LinearLayout>
-    </LinearLayout>
-
-    <!-- Menu action rows -->
-    <LinearLayout
-        android:id="@+id/menuAddShortcut"
-        android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
-        android:background="?android:attr/selectableItemBackground"
-        android:clickable="true"
-        android:focusable="true">
-
-        <ImageView
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:src="@drawable/ic_browser_add_shortcut"
-            app:tint="@color/on_surface_variant"
-            android:layout_marginEnd="14dp"
-            android:contentDescription="@null" />
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Add to Home screen"
-            android:textSize="14.5sp"
-            android:textColor="@color/on_surface" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/menuSitePermissions"
-        android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
-        android:background="?android:attr/selectableItemBackground"
-        android:clickable="true"
-        android:focusable="true">
-
-        <ImageView
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:src="@drawable/ic_lock"
-            app:tint="@color/on_surface_variant"
-            android:layout_marginEnd="14dp"
-            android:contentDescription="@null" />
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="NIP-07 Site Permissions"
-            android:textSize="14.5sp"
-            android:textColor="@color/on_surface" />
-
-        <TextView
-            android:id="@+id/menuSitePermissionsBadge"
-            style="@style/StatusChipText"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="0"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:paddingTop="3dp"
-            android:paddingBottom="3dp" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/menuDesktopRow"
-        android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp">
-
-        <ImageView
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:src="@drawable/ic_globe"
-            app:tint="@color/on_surface_variant"
-            android:layout_marginEnd="14dp"
-            android:contentDescription="@null" />
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Desktop site"
-            android:textSize="14.5sp"
-            android:textColor="@color/on_surface" />
-
-        <Switch
-            android:id="@+id/menuDesktopSwitch"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
-    </LinearLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginTop="4dp"
-        android:layout_marginBottom="4dp"
-        android:background="@color/outline" />
-
-    <LinearLayout
-        android:id="@+id/menuClearData"
-        android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
-        android:background="?android:attr/selectableItemBackground"
-        android:clickable="true"
-        android:focusable="true">
-
-        <ImageView
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:src="@drawable/ic_delete"
-            app:tint="@color/on_surface_variant"
-            android:layout_marginEnd="14dp"
-            android:contentDescription="@null" />
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Clear browsing data"
-            android:textSize="14.5sp"
-            android:textColor="@color/on_surface" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/menuCloseBrowser"
-        android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
-        android:background="?android:attr/selectableItemBackground"
-        android:clickable="true"
-        android:focusable="true">
-
-        <ImageView
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:src="@drawable/ic_browser_close"
-            app:tint="@color/error"
-            android:layout_marginEnd="14dp"
-            android:contentDescription="@null" />
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Close browser"
-            android:textSize="14.5sp"
-            android:textColor="@color/error" />
-    </LinearLayout>
+    </ScrollView>
 
 </LinearLayout>

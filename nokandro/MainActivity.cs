@@ -16,6 +16,7 @@ namespace nokandro
 {
     [Activity(Label = "@string/app_name", MainLauncher = true, LaunchMode = Android.Content.PM.LaunchMode.SingleTop)]
     [IntentFilter([Android.Service.QuickSettings.TileService.ActionQsTilePreferences])]
+    [MetaData("android.app.shortcuts", Resource = "@xml/shortcuts")]
     public partial class MainActivity : AppCompatActivity
     {
         public static bool IsInForeground { get; private set; }
@@ -2520,6 +2521,10 @@ namespace nokandro
             else if (action == "pin_timeline")
             {
                 TryPinWidget(typeof(TimelineWidget));
+            }
+            else if (action == "pin_browser_widget")
+            {
+                TryPinWidget(typeof(BrowserWidget));
             }
 
             if (intent.GetBooleanExtra(AppUpdateNotifier.ExtraOpenUpdateDialog, false))

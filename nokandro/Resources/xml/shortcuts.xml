@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="open_browser"
+        android:enabled="true"
+        android:icon="@drawable/ic_browser_shortcut"
+        android:shortcutShortLabel="@string/shortcut_browser_short"
+        android:shortcutLongLabel="@string/shortcut_browser_long">
+        <intent
+            android:action="com.nokakoi.nokandro.ACTION_OPEN_BROWSER_SHORTCUT"
+            android:targetPackage="com.nokakoi.nokandro" />
+    </shortcut>
+</shortcuts>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="38dp"
+    android:height="38dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Subtle globe grid -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/primary"
+        android:strokeAlpha="0.38"
+        android:strokeWidth="1.6"
+        android:pathData="M24,5L24,43M24,5A8,19 0,0 0,24 43M24,5A8,19 0,0 1,24 43M5,24L43,24M7.5,16.5L40.5,16.5M7.5,31.5L40.5,31.5" />
+    <!-- Globe outer ring -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/primary"
+        android:strokeAlpha="0.85"
+        android:strokeWidth="2.0"
+        android:pathData="M24,5A19,19 0,1 0,43 24,19,19 0,0 0,24 5Z" />
+    <!-- Centered nokandro "の" with surface halo for crisp contrast -->
+    <group
+        android:translateX="-2.4"
+        android:translateY="0"
+        android:scaleX="0.48"
+        android:scaleY="0.48">
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="@color/surface"
+            android:strokeWidth="18"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M69.556,69.556 C80.870,58.243 87.941,39.858 69.556,35.615 C52.586,29.958 32.787,38.444 29.958,55.414 C28.544,68.142 41.272,69.556 54,56.828 C68.142,42.686 65.314,25.716 49.757,29.958" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#FF4081"
+            android:strokeWidth="12"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M69.556,69.556 C80.870,58.243 87.941,39.858 69.556,35.615 C52.586,29.958 32.787,38.444 29.958,55.414 C28.544,68.142 41.272,69.556 54,56.828 C68.142,42.686 65.314,25.716 49.757,29.958" />
+    </group>
+</vector>
