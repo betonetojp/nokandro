@@ -50,6 +50,7 @@ namespace nokandro
             { "nostter", "nostter.app" },
             { "nos-haiku", "nos-haiku.pages.dev" },
             { "okra", "okra.naczuki.workers.dev" },
+            { "showstr", "showstr.hyuga-app.workers.dev" },
             { "ehagaki", "https://lokuyow.github.io/ehagaki/" },
             { "coracle", "coracle.social" },
             { "amethyst", "amethyst.social" },

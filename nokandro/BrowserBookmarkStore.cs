@@ -40,7 +40,8 @@ namespace nokandro
             new() { Title = "Lumilumi", Url = "https://lumilumi.app/" },
             new() { Title = "nos-haiku", Url = "https://nos-haiku.pages.dev/" },
             new() { Title = "Streets", Url = "https://streets.eyemono.moe/" },
-            new() { Title = "Okra", Url = "https://okra.naczuki.workers.dev/" }
+            new() { Title = "Okra", Url = "https://okra.naczuki.workers.dev/" },
+            new() { Title = "Showstr", Url = "https://showstr.hyuga-app.workers.dev/" }
         ];
 
         public static bool IsDesktopMode(Context context) =>
