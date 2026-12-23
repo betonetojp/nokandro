@@ -45,8 +45,11 @@ namespace nokandro
         {
             { "streets", "streets.eyemono.moe" },
             { "nokakoi", "nokakoi.com" },
+            { "rabbit", "rabbit.syusui.net" },
             { "lumilumi", "lumilumi.app" },
             { "nostter", "nostter.app" },
+            { "nos-haiku", "nos-haiku.pages.dev" },
+            { "okra", "okra.naczuki.workers.dev" },
             { "ehagaki", "https://lokuyow.github.io/ehagaki/" },
             { "coracle", "coracle.social" },
             { "amethyst", "amethyst.social" },
@@ -308,6 +311,22 @@ namespace nokandro
                     });
                 }
             });
+        }
+
+        /// <summary>
+        /// Resolves and fetches the cached circular icon bitmap for a URL (used for pinned Home Screen shortcuts).
+        /// </summary>
+        public static async Task<Bitmap?> FetchIconBitmapAsync(Context context, string? url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return null;
+            var candidates = ResolveIconCandidates(null, null, null, url);
+            if (candidates.Count == 0) return null;
+
+            var cacheKey = ComputeHash($"|url|{url.Trim()}");
+            if (MemoryCache.TryGetValue(cacheKey, out var cached) && cached != null && !cached.IsRecycled)
+                return cached;
+
+            return await FetchCircularBitmapAsync(context, cacheKey, candidates).ConfigureAwait(false);
         }
 
         private static async Task<Bitmap?> FetchCircularBitmapAsync(Context context, string cacheKey, List<string> candidates)

@@ -9,6 +9,11 @@
     <type fullname="nokandro.BunkerClientStore+ClientRecord" preserve="all" />
     <type fullname="nokandro.LiveNoteItem" preserve="all" />
     <type fullname="nokandro.UserProfileLoader+ProfileCacheMeta" preserve="all" />
+    <type fullname="nokandro.BrowserBookmarkStore" preserve="all" />
+    <type fullname="nokandro.BrowserBookmarkStore+BookmarkItem" preserve="all" />
+    <type fullname="nokandro.BrowserBookmarkStore+HistoryItem" preserve="all" />
+    <type fullname="nokandro.Nip07Bridge+WebMessageListenerImpl" preserve="all" />
+    <type fullname="nokandro.Nip07Bridge+FallbackJsInterface" preserve="all" />
   </assembly>
   <!-- Dialog/UI; assembly-wide preserve (replaces per-widget list). Button colors: SetTextColor in code. -->
   <assembly fullname="Mono.Android" preserve="all" />

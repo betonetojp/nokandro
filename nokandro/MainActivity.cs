@@ -85,6 +85,8 @@ namespace nokandro
         private TextView? _nip55LogText;
         private LinearLayout? _nip55ClientList;
         private readonly HashSet<string> _expandedNip55Apps = new();
+        private LinearLayout? _nip07ClientList;
+        private readonly HashSet<string> _expandedNip07Origins = new(StringComparer.OrdinalIgnoreCase);
         private BroadcastReceiver? _ncReceiver;
         private string[] _lastNcPubkeys = [];
         private string[] _lastNcUris = [];
@@ -103,8 +105,10 @@ namespace nokandro
             var mainSelected = index == 0;
             var tabMainContent = FindViewById<View>(Resource.Id.tabMainContent);
             var tabBunkerContent = FindViewById<View>(Resource.Id.tabBunkerContent);
+            var stickyFooter = FindViewById<View>(Resource.Id.stickyFooter);
             if (tabMainContent != null) tabMainContent.Visibility = mainSelected ? ViewStates.Visible : ViewStates.Gone;
             if (tabBunkerContent != null) tabBunkerContent.Visibility = mainSelected ? ViewStates.Gone : ViewStates.Visible;
+            if (stickyFooter != null) stickyFooter.Visibility = mainSelected ? ViewStates.Visible : ViewStates.Gone;
             try
             {
                 var tabLayout = FindViewById<TabLayout>(Resource.Id.tabLayout);
@@ -162,6 +166,14 @@ namespace nokandro
                     toolbar.AddView(custom, new Toolbar.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
                     var titleTv = custom.FindViewById<TextView>(Resource.Id.appTitleText);
                     var verTv = custom.FindViewById<TextView>(Resource.Id.versionText);
+                    var openBrowserBtn = custom.FindViewById<ImageButton>(Resource.Id.openBrowserBtn);
+                    if (openBrowserBtn != null)
+                    {
+                        openBrowserBtn.Click += (s, e) =>
+                        {
+                            try { StartActivity(new Intent(this, typeof(BrowserActivity))); } catch { }
+                        };
+                    }
                     _versionTextView = verTv;
                     _currentVersionName = versionName ?? "v0.0.0";
                     titleTv?.Text = GetString(Resource.String.app_name);
@@ -1108,6 +1120,10 @@ namespace nokandro
                 {
                     try { RunOnUiThread(() => UpdateNip55LogSummary()); } catch { }
                 }
+                else if (intent.Action == Nip07PermissionStore.ACTION_NIP07_PERMISSIONS_CHANGED)
+                {
+                    try { RunOnUiThread(() => RefreshNip07PermissionList()); } catch { }
+                }
 
             };
             try
@@ -1122,6 +1138,7 @@ namespace nokandro
                 bunkerFilter.AddAction("nokandro.ACTION_BUNKER_CLIENT_RECONNECTED");
                 bunkerFilter.AddAction("nokandro.ACTION_BUNKER_CLIENT_ACTIVITY");
                 bunkerFilter.AddAction(Nip55LogStore.ACTION_NIP55_LOG);
+                bunkerFilter.AddAction(Nip07PermissionStore.ACTION_NIP07_PERMISSIONS_CHANGED);
                 LocalBroadcast.RegisterReceiver(_bunkerReceiver, bunkerFilter);
             }
             catch { }
@@ -1470,6 +1487,17 @@ namespace nokandro
             _nip55ClientList = FindViewById<LinearLayout>(Resource.Id.nip55ClientList);
             try { RefreshNip55PermissionList(); } catch { }
             try { UpdateNip55LogSummary(); } catch { }
+
+            _nip07ClientList = FindViewById<LinearLayout>(Resource.Id.nip07ClientList);
+            var openBrowserFromSignerBtn = FindViewById<Button>(Resource.Id.openBrowserFromSignerBtn);
+            if (openBrowserFromSignerBtn != null)
+            {
+                openBrowserFromSignerBtn.Click += (s, e) =>
+                {
+                    try { StartActivity(new Intent(this, typeof(BrowserActivity))); } catch { }
+                };
+            }
+            try { RefreshNip07PermissionList(); } catch { }
 
             if (_nip55LogContainer != null)
             {
@@ -2434,6 +2462,7 @@ namespace nokandro
                 catch { }
                 try { RefreshNip55PermissionList(); } catch { }
                 try { UpdateNip55LogSummary(); } catch { }
+                try { RefreshNip07PermissionList(); } catch { }
                 try
                 {
                     var sensitiveSw = FindViewById<Switch>(Resource.Id.nip46ConfirmSensitiveSwitch);
@@ -4020,6 +4049,271 @@ namespace nokandro
                 cardLayout.AddView(headerLayout);
                 cardLayout.AddView(childrenLayout);
                 _nip55ClientList.AddView(cardLayout);
+            }
+        }
+
+        private void RefreshNip07PermissionList()
+        {
+            if (_nip07ClientList == null) return;
+            _nip07ClientList.RemoveAllViews();
+
+            var permissions = Nip07PermissionStore.GetAllPermissions(this);
+            var density = Resources?.DisplayMetrics?.Density ?? 1.0f;
+
+            if (permissions.Count == 0)
+            {
+                _nip07ClientList.AddView(CreateEmptyStateView(
+                    this,
+                    "No Browser Permissions",
+                    "Permissions granted to sites in the NIP-07 browser will appear here",
+                    Android.Resource.Drawable.IcSecure,
+                    density));
+                return;
+            }
+
+            var originGroups = permissions
+                .GroupBy(p => p.Origin, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new
+                {
+                    Origin = g.Key,
+                    Host = Nip07PermissionStore.FormatDisplayHost(g.Key),
+                    Permissions = g
+                        .OrderBy(p => Nip07PermissionStore.GetSortOrder(p.Method))
+                        .ThenBy(p => p.EventKind ?? -1)
+                        .ToList()
+                })
+                .OrderBy(a => a.Host, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var padH = (int)(12 * density);
+            var padV = (int)(10 * density);
+
+            foreach (var group in originGroups)
+            {
+                var origin = group.Origin;
+                var host = group.Host;
+
+                var cardLayout = new LinearLayout(this) { Orientation = Orientation.Vertical };
+                cardLayout.SetBackgroundResource(Resource.Drawable.bg_code_box);
+                cardLayout.LayoutParameters = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MatchParent,
+                    ViewGroup.LayoutParams.WrapContent)
+                {
+                    BottomMargin = (int)(6 * density)
+                };
+
+                var headerLayout = new LinearLayout(this)
+                {
+                    Orientation = Orientation.Horizontal,
+                    Clickable = true,
+                    Focusable = true
+                };
+                headerLayout.SetGravity(GravityFlags.CenterVertical);
+                headerLayout.SetPadding(padH, padV, padH, padV);
+
+                var typedValue = new Android.Util.TypedValue();
+                if (Theme?.ResolveAttribute(Android.Resource.Attribute.SelectableItemBackground, typedValue, true) ?? false)
+                    headerLayout.SetBackgroundResource(typedValue.ResourceId);
+
+                // Circular favicon + fallback initial
+                var iconFrame = new FrameLayout(this);
+                var iconSize = (int)(28 * density);
+                iconFrame.LayoutParameters = new LinearLayout.LayoutParams(iconSize, iconSize)
+                {
+                    RightMargin = (int)(10 * density)
+                };
+
+                var fallbackTv = new TextView(this)
+                {
+                    Text = string.IsNullOrEmpty(host) ? "N" : host[..1].ToUpperInvariant(),
+                    TextSize = 12f,
+                    Gravity = GravityFlags.Center
+                };
+                fallbackTv.SetBackgroundResource(Resource.Drawable.bg_avatar_circle);
+                fallbackTv.SetTextColor(DialogHelper.PrimaryColor(this));
+                fallbackTv.LayoutParameters = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MatchParent,
+                    ViewGroup.LayoutParams.MatchParent);
+
+                var iconView = new ImageView(this) { Visibility = ViewStates.Gone };
+                iconView.SetScaleType(ImageView.ScaleType.CenterCrop);
+                iconView.LayoutParameters = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MatchParent,
+                    ViewGroup.LayoutParams.MatchParent);
+
+                iconFrame.AddView(fallbackTv);
+                iconFrame.AddView(iconView);
+                headerLayout.AddView(iconFrame);
+                ClientIconLoader.LoadIcon(this, iconView, fallbackTv, null, host, null, origin);
+
+                var titleLayout = new LinearLayout(this) { Orientation = Orientation.Vertical };
+                titleLayout.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1.0f);
+
+                var nameTv = new TextView(this)
+                {
+                    Text = host,
+                    TextSize = 14f,
+                    Ellipsize = Android.Text.TextUtils.TruncateAt.End
+                };
+                nameTv.SetTypeface(Android.Graphics.Typeface.DefaultBold, Android.Graphics.TypefaceStyle.Bold);
+                try { nameTv.SetTextColor(DialogHelper.OnSurfaceColor(this)); } catch { }
+                titleLayout.AddView(nameTv);
+
+                var count = group.Permissions.Count;
+                var subTv = new TextView(this)
+                {
+                    Text = $"{origin} • {count} permission{(count > 1 ? "s" : "")}",
+                    TextSize = 11f,
+                    Ellipsize = Android.Text.TextUtils.TruncateAt.End
+                };
+                try { subTv.SetTextColor(Android.Graphics.Color.ParseColor("#888888")); } catch { }
+                titleLayout.AddView(subTv);
+
+                headerLayout.AddView(titleLayout);
+
+                var clearBtn = new Button(this, null, Android.Resource.Attribute.BorderlessButtonStyle)
+                {
+                    Text = "Revoke all",
+                    TextSize = 11f
+                };
+                clearBtn.SetTextColor(Android.Graphics.Color.ParseColor("#FF5252"));
+                clearBtn.SetPadding((int)(6 * density), 0, (int)(6 * density), 0);
+                clearBtn.Click += (s, e) =>
+                {
+                    var confirmDialog = DialogHelper.CreateBuilder(this)
+                        .SetTitle("Revoke permissions")
+                        .SetMessage($"Remove all saved NIP-07 permissions for\n{host}?")
+                        .SetPositiveButton("Revoke", (sender, args) =>
+                        {
+                            try
+                            {
+                                Nip07PermissionStore.DeleteAllPermissionsForOrigin(this, origin);
+                                _expandedNip07Origins.Remove(origin);
+                                RefreshNip07PermissionList();
+                            }
+                            catch { }
+                        })
+                        .SetNegativeButton("Cancel", (sender, args) => { })
+                        .Create();
+                    confirmDialog.Show();
+                    DialogHelper.ApplyThemeColors(confirmDialog, this);
+                };
+                headerLayout.AddView(clearBtn);
+
+                var arrowTv = new TextView(this) { TextSize = 12f };
+                arrowTv.SetPadding((int)(4 * density), 0, (int)(2 * density), 0);
+                try { arrowTv.SetTextColor(DialogHelper.OnSurfaceColor(this)); } catch { }
+                headerLayout.AddView(arrowTv);
+
+                var childrenLayout = new LinearLayout(this) { Orientation = Orientation.Vertical };
+                childrenLayout.SetPadding((int)(38 * density), 0, padH, (int)(8 * density));
+
+                var isExpanded = _expandedNip07Origins.Contains(origin);
+                childrenLayout.Visibility = isExpanded ? ViewStates.Visible : ViewStates.Gone;
+                arrowTv.Text = isExpanded ? "▲" : "▼";
+
+                headerLayout.Click += (s, e) =>
+                {
+                    if (_expandedNip07Origins.Contains(origin))
+                    {
+                        _expandedNip07Origins.Remove(origin);
+                        childrenLayout.Visibility = ViewStates.Gone;
+                        arrowTv.Text = "▼";
+                    }
+                    else
+                    {
+                        _expandedNip07Origins.Add(origin);
+                        childrenLayout.Visibility = ViewStates.Visible;
+                        arrowTv.Text = "▲";
+                    }
+                };
+
+                for (int permIdx = 0; permIdx < group.Permissions.Count; permIdx++)
+                {
+                    var perm = group.Permissions[permIdx];
+                    if (permIdx > 0)
+                    {
+                        var divider = new View(this);
+                        divider.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, (int)(1 * density))
+                        {
+                            TopMargin = (int)(2 * density),
+                            BottomMargin = (int)(2 * density)
+                        };
+                        divider.SetBackgroundColor(Android.Graphics.Color.Argb(20, 128, 128, 128));
+                        childrenLayout.AddView(divider);
+                    }
+
+                    var itemRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+                    itemRow.SetGravity(GravityFlags.CenterVertical);
+                    itemRow.SetPadding(0, (int)(4 * density), 0, (int)(4 * density));
+
+                    var typeText = Nip07PermissionStore.FormatMethodLabel(perm.Method, perm.EventKind);
+                    var permTv = new TextView(this)
+                    {
+                        Text = typeText,
+                        TextSize = 12.5f
+                    };
+                    permTv.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1.0f);
+                    try { permTv.SetTextColor(DialogHelper.OnSurfaceColor(this)); } catch { }
+                    itemRow.AddView(permTv);
+
+                    var statusBadge = CreateStatusBadge(this, perm.IsGranted, density);
+                    statusBadge.LayoutParameters = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WrapContent,
+                        ViewGroup.LayoutParams.WrapContent)
+                    {
+                        RightMargin = (int)(6 * density)
+                    };
+                    itemRow.AddView(statusBadge);
+
+                    var itemRemoveBtn = new ImageButton(this)
+                    {
+                        ContentDescription = "Remove permission"
+                    };
+                    var btnSize = (int)(32 * density);
+                    itemRemoveBtn.LayoutParameters = new LinearLayout.LayoutParams(btnSize, btnSize);
+                    itemRemoveBtn.SetPadding((int)(5 * density), (int)(5 * density), (int)(5 * density), (int)(5 * density));
+                    itemRemoveBtn.SetImageResource(Resource.Drawable.ic_delete);
+                    try
+                    {
+                        var grayColor = new Android.Graphics.Color(AndroidX.Core.Content.ContextCompat.GetColor(this, Resource.Color.on_surface_variant));
+                        itemRemoveBtn.SetColorFilter(grayColor);
+                    }
+                    catch { }
+
+                    var typedVal = new Android.Util.TypedValue();
+                    if (Theme?.ResolveAttribute(Android.Resource.Attribute.SelectableItemBackgroundBorderless, typedVal, true) ?? false)
+                        itemRemoveBtn.SetBackgroundResource(typedVal.ResourceId);
+                    else
+                        itemRemoveBtn.SetBackgroundColor(Android.Graphics.Color.Transparent);
+
+                    itemRemoveBtn.Click += (s, e) =>
+                    {
+                        var confirmDialog = DialogHelper.CreateBuilder(this)
+                            .SetTitle("Remove permission")
+                            .SetMessage($"Remove permission:\n{typeText}\nfor {host}?")
+                            .SetPositiveButton("Remove", (sender, args) =>
+                            {
+                                try
+                                {
+                                    Nip07PermissionStore.DeletePermission(this, perm.RawKey);
+                                    RefreshNip07PermissionList();
+                                }
+                                catch { }
+                            })
+                            .SetNegativeButton("Cancel", (sender, args) => { })
+                            .Create();
+                        confirmDialog.Show();
+                        DialogHelper.ApplyThemeColors(confirmDialog, this);
+                    };
+                    itemRow.AddView(itemRemoveBtn);
+
+                    childrenLayout.AddView(itemRow);
+                }
+
+                cardLayout.AddView(headerLayout);
+                cardLayout.AddView(childrenLayout);
+                _nip07ClientList.AddView(cardLayout);
             }
         }
 

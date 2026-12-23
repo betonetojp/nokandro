@@ -1,0 +1,207 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="@drawable/bg_bottom_sheet"
+    android:paddingStart="20dp"
+    android:paddingEnd="20dp"
+    android:paddingTop="12dp"
+    android:paddingBottom="22dp">
+
+    <!-- Drag handle -->
+    <View
+        android:layout_width="36dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginBottom="16dp"
+        android:background="@drawable/bg_status_chip" />
+
+    <!-- Header: site icon + domain + method chip -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="14dp">
+
+        <FrameLayout
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_marginEnd="12dp">
+
+            <TextView
+                android:id="@+id/nip07SheetFallbackIcon"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_avatar_circle"
+                android:gravity="center"
+                android:text="N"
+                android:textSize="17sp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/primary" />
+
+            <ImageView
+                android:id="@+id/nip07SheetIcon"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="centerCrop"
+                android:visibility="gone"
+                android:contentDescription="@null" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/nip07SheetOrigin"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="example.com"
+                android:textSize="16sp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/on_surface"
+                android:singleLine="true"
+                android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/nip07SheetSubtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="NIP-07 Request"
+                android:textSize="12sp"
+                android:textColor="@color/on_surface_variant" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/nip07SheetMethodChip"
+            style="@style/StatusChipText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="getPublicKey"
+            android:layout_marginStart="8dp" />
+    </LinearLayout>
+
+    <!-- Sensitive kind warning banner -->
+    <LinearLayout
+        android:id="@+id/nip07WarningBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/bg_warning_card"
+        android:padding="12dp"
+        android:layout_marginBottom="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Sensitive Account Change"
+            android:textSize="12.5sp"
+            android:fontFamily="sans-serif-medium"
+            android:textColor="@color/error"
+            android:layout_marginBottom="2dp" />
+
+        <TextView
+            android:id="@+id/nip07WarningText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="This request can overwrite important account metadata. Please verify carefully."
+            android:textSize="12sp"
+            android:textColor="@color/on_surface" />
+    </LinearLayout>
+
+    <!-- Preview box -->
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:fillViewport="false">
+
+        <TextView
+            android:id="@+id/nip07SheetPreview"
+            style="@style/CodeBoxText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif"
+            android:textSize="13sp"
+            android:lineSpacingMultiplier="1.25"
+            android:maxLines="8" />
+    </ScrollView>
+
+    <!-- Optional raw JSON toggle -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/nip07ToggleRawBtn"
+        style="@style/AppButtonText"
+        android:layout_width="wrap_content"
+        android:layout_height="34dp"
+        android:minHeight="0dp"
+        android:paddingStart="4dp"
+        android:paddingEnd="8dp"
+        android:text="Show raw JSON"
+        android:textSize="12sp"
+        android:visibility="gone"
+        android:layout_marginBottom="4dp" />
+
+    <ScrollView
+        android:id="@+id/nip07RawJsonScroll"
+        android:layout_width="match_parent"
+        android:layout_height="120dp"
+        android:layout_marginBottom="10dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/nip07RawJsonText"
+            style="@style/CodeBoxText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="11sp"
+            android:textIsSelectable="true" />
+    </ScrollView>
+
+    <!-- Action buttons -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/nip07BtnAllowOnce"
+        style="@style/AppButtonPrimary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="Allow once" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/nip07BtnAlwaysAllow"
+        style="@style/AppButtonOutlined"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="Always allow on this site" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="6dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/nip07BtnDeny"
+            style="@style/AppButtonText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Deny"
+            android:textColor="@color/on_surface_variant" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/nip07BtnAlwaysDeny"
+            style="@style/AppButtonText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Always deny"
+            android:textColor="@color/error" />
+    </LinearLayout>
+
+</LinearLayout>

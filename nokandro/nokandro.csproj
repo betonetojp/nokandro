@@ -23,6 +23,7 @@
     <PackageReference Include="Xamarin.Google.Android.Material" Version="1.14.0" />
     <PackageReference Include="Xamarin.GooglePlayServices.Code.Scanner" Version="116.1.0.15" />
     <PackageReference Include="Xamarin.AndroidX.Security.SecurityCrypto" Version="1.1.0.1" />
+    <PackageReference Include="Xamarin.AndroidX.WebKit" Version="1.15.0.2" />
     <PackageReference Include="NBitcoin.Secp256k1" Version="3.0.2" />
   </ItemGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">

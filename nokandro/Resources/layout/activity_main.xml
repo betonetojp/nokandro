@@ -1027,13 +1027,44 @@
 						android:orientation="vertical" />
 
 				</LinearLayout>
+
+				<TextView
+					style="@style/SectionHeaderLabel"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:text="NIP-07 Browser Permissions" />
+
+				<LinearLayout
+					style="@style/SectionCard"
+					android:orientation="vertical"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:layout_marginBottom="@dimen/spacing_md"
+					android:elevation="@dimen/card_elevation">
+
+					<com.google.android.material.button.MaterialButton
+						android:id="@+id/openBrowserFromSignerBtn"
+						style="@style/AppButtonOutlined"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginBottom="@dimen/spacing_sm"
+						android:text="Open NIP-07 Browser" />
+
+					<LinearLayout
+						android:id="@+id/nip07ClientList"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:orientation="vertical" />
+
+				</LinearLayout>
 			</LinearLayout>
 		</ScrollView>
 
 	</FrameLayout>
 
-	<!-- Sticky footer -->
+	<!-- Sticky footer (shown on Main tab only) -->
 	<LinearLayout
+		android:id="@+id/stickyFooter"
 		android:layout_width="match_parent"
 		android:layout_height="wrap_content"
 		android:orientation="vertical"
