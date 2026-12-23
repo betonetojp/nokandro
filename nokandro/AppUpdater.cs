@@ -443,14 +443,72 @@ namespace nokandro
         {
             var v1 = ParseVersion(current);
             var v2 = ParseVersion(latest);
-            return v2 > v1;
+            var coreCmp = v2.Core.CompareTo(v1.Core);
+            if (coreCmp != 0)
+                return coreCmp > 0;
+
+            var curPre = v1.PreRelease;
+            var latPre = v2.PreRelease;
+            if (curPre.Length == 0 && latPre.Length == 0)
+                return false;
+            if (curPre.Length > 0 && latPre.Length == 0)
+                return true;
+            if (curPre.Length == 0 && latPre.Length > 0)
+                return false;
+
+            return ComparePreRelease(latPre, curPre) > 0;
         }
 
-        private static Version ParseVersion(string v)
+        private static (Version Core, string PreRelease) ParseVersion(string v)
         {
-            var s = v.TrimStart('v', 'V');
-            if (Version.TryParse(s, out var ver)) return ver;
-            return new Version(0, 0, 0);
+            var s = (v ?? "").Trim().TrimStart('v', 'V');
+            var plusIdx = s.IndexOf('+');
+            if (plusIdx >= 0)
+                s = s[..plusIdx];
+
+            string preRelease = "";
+            var dashIdx = s.IndexOf('-');
+            if (dashIdx >= 0)
+            {
+                preRelease = s[(dashIdx + 1)..];
+                s = s[..dashIdx];
+            }
+
+            if (Version.TryParse(s, out var ver))
+            {
+                var normalized = new Version(
+                    ver.Major,
+                    ver.Minor < 0 ? 0 : ver.Minor,
+                    ver.Build < 0 ? 0 : ver.Build,
+                    ver.Revision < 0 ? 0 : ver.Revision);
+                return (normalized, preRelease);
+            }
+            return (new Version(0, 0, 0, 0), preRelease);
+        }
+
+        private static int ComparePreRelease(string a, string b)
+        {
+            var pa = a.Split('.');
+            var pb = b.Split('.');
+            var len = Math.Min(pa.Length, pb.Length);
+            for (int i = 0; i < len; i++)
+            {
+                var sa = pa[i];
+                var sb = pb[i];
+                if (string.Equals(sa, sb, StringComparison.Ordinal))
+                    continue;
+
+                var aNum = int.TryParse(sa, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ia);
+                var bNum = int.TryParse(sb, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ib);
+                if (aNum && bNum)
+                    return ia.CompareTo(ib);
+                if (aNum)
+                    return -1;
+                if (bNum)
+                    return 1;
+                return string.CompareOrdinal(sa, sb);
+            }
+            return pa.Length.CompareTo(pb.Length);
         }
 
         private static Java.Lang.ICharSequence FormatReleaseMessage(AppUpdateInfo info, string notes)

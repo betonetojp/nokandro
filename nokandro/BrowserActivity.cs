@@ -591,7 +591,7 @@ namespace nokandro
                 Gravity = GravityFlags.Center
             };
             fallbackTv.SetBackgroundResource(Resource.Drawable.bg_avatar_circle);
-            fallbackTv.SetTextColor(DialogHelper.PrimaryColor(this));
+            fallbackTv.SetTextColor(DialogHelper.OnPrimaryColor(this));
             fallbackTv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
             fallbackTv.LayoutParameters = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MatchParent,
@@ -675,7 +675,7 @@ namespace nokandro
                 Gravity = GravityFlags.Center
             };
             fallbackTv.SetBackgroundResource(Resource.Drawable.bg_avatar_circle);
-            fallbackTv.SetTextColor(DialogHelper.PrimaryColor(this));
+            fallbackTv.SetTextColor(DialogHelper.OnPrimaryColor(this));
             fallbackTv.LayoutParameters = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
 
             var iconIv = new ImageView(this) { Visibility = ViewStates.Gone };
@@ -1429,7 +1429,10 @@ namespace nokandro
             {
                 base.OnReceivedIcon(view, icon);
                 if (icon != null && !icon.IsRecycled)
+                {
                     _activity._currentFavicon = icon;
+                    ClientIconLoader.CacheWebViewIcon(_activity, view?.Url ?? _activity._currentUrl, icon);
+                }
             }
 
             public override bool OnShowFileChooser(WebView? webView, IValueCallback? filePathCallback, FileChooserParams? fileChooserParams)

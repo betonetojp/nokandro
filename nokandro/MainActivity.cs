@@ -4130,7 +4130,7 @@ namespace nokandro
                     Gravity = GravityFlags.Center
                 };
                 fallbackTv.SetBackgroundResource(Resource.Drawable.bg_avatar_circle);
-                fallbackTv.SetTextColor(DialogHelper.PrimaryColor(this));
+                fallbackTv.SetTextColor(DialogHelper.OnPrimaryColor(this));
                 fallbackTv.LayoutParameters = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MatchParent,
                     ViewGroup.LayoutParams.MatchParent);

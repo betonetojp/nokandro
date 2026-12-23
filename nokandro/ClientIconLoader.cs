@@ -2,10 +2,12 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Android.Content;
 using Android.Graphics;
@@ -81,6 +83,12 @@ namespace nokandro
         /// </summary>
         public static List<string> ResolveIconCandidates(string? rawUri, string? clientName, string? clientImage = null, string? clientUrl = null)
         {
+            var (candidates, _) = ResolveCandidatesAndPages(rawUri, clientName, clientImage, clientUrl);
+            return candidates;
+        }
+
+        private static (List<string> Candidates, List<string> PageUrls) ResolveCandidatesAndPages(string? rawUri, string? clientName, string? clientImage = null, string? clientUrl = null)
+        {
             var candidates = new List<string>();
             var targets = new List<string>();
 
@@ -140,10 +148,13 @@ namespace nokandro
                 }
             }
 
+            var pageUrls = new List<string>();
+            var pageSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
             // Expand targets into candidate icon URLs (PWA apple-touch-icon, Google Favicon, and favicon.ico)
             foreach (var target in targets)
             {
-                AddTargetCandidates(candidates, target);
+                AddTargetCandidates(candidates, pageUrls, pageSet, target);
             }
 
             // Return unique candidate URLs
@@ -153,10 +164,10 @@ namespace nokandro
             {
                 if (set.Add(c)) result.Add(c);
             }
-            return result;
+            return (result, pageUrls);
         }
 
-        private static void AddTargetCandidates(List<string> candidates, string target)
+        private static void AddTargetCandidates(List<string> candidates, List<string> pageUrls, HashSet<string> pageSet, string target)
         {
             if (string.IsNullOrWhiteSpace(target)) return;
 
@@ -171,10 +182,17 @@ namespace nokandro
                 var scheme = uri.Scheme.ToLowerInvariant();
                 var portPart = uri.IsDefaultPort ? "" : $":{uri.Port}";
 
+                if (pageSet.Add(target))
+                    pageUrls.Add(target);
+
                 // Subpath PWA handling (e.g. GitHub Pages /repo/)
                 var path = uri.AbsolutePath;
                 if (!string.IsNullOrEmpty(path) && path != "/")
                 {
+                    var originRoot = $"{scheme}://{host}{portPart}/";
+                    if (pageSet.Add(originRoot))
+                        pageUrls.Add(originRoot);
+
                     var baseDir = $"{scheme}://{host}{portPart}{path}";
                     if (!baseDir.EndsWith('/'))
                     {
@@ -207,6 +225,10 @@ namespace nokandro
                 var domain = target.ToLowerInvariant().Trim('/');
                 if (domain != "localhost" && domain != "127.0.0.1")
                 {
+                    var originRoot = $"https://{domain}/";
+                    if (pageSet.Add(originRoot))
+                        pageUrls.Add(originRoot);
+
                     candidates.Add($"https://{domain}/apple-touch-icon.png");
                     candidates.Add($"https://{domain}/apple-touch-icon-precomposed.png");
                     candidates.Add($"https://www.google.com/s2/favicons?domain={domain}&sz=128");
@@ -271,13 +293,16 @@ namespace nokandro
         /// </summary>
         public static void LoadIcon(Context context, ImageView imageView, TextView fallbackAvatar, string? rawUri, string? clientName, string? clientImage = null, string? clientUrl = null)
         {
-            var candidates = ResolveIconCandidates(rawUri, clientName, clientImage, clientUrl);
+            var (candidates, pageUrls) = ResolveCandidatesAndPages(rawUri, clientName, clientImage, clientUrl);
             var cacheSeed = !string.IsNullOrEmpty(rawUri)
                 ? rawUri
                 : !string.IsNullOrEmpty(clientImage) || !string.IsNullOrEmpty(clientUrl)
                     ? $"{clientImage}|{clientUrl}|{clientName}"
                     : clientName ?? Guid.NewGuid().ToString();
             var cacheKey = ComputeHash(cacheSeed);
+            var originFallbackKey = string.IsNullOrEmpty(rawUri) && string.IsNullOrEmpty(clientImage)
+                ? BuildOriginCacheKey(clientUrl)
+                : null;
 
             imageView.Tag = cacheKey;
 
@@ -294,11 +319,11 @@ namespace nokandro
             imageView.Visibility = ViewStates.Gone;
             fallbackAvatar.Visibility = ViewStates.Visible;
 
-            if (candidates.Count == 0) return;
+            if (candidates.Count == 0 && pageUrls.Count == 0 && string.IsNullOrEmpty(originFallbackKey)) return;
 
             Task.Run(async () =>
             {
-                var bitmap = await FetchCircularBitmapAsync(context, cacheKey, candidates).ConfigureAwait(false);
+                var bitmap = await FetchCircularBitmapAsync(context, cacheKey, candidates, pageUrls, originFallbackKey).ConfigureAwait(false);
                 if (bitmap != null)
                 {
                     imageView.Post(() =>
@@ -320,17 +345,71 @@ namespace nokandro
         public static async Task<Bitmap?> FetchIconBitmapAsync(Context context, string? url)
         {
             if (string.IsNullOrWhiteSpace(url)) return null;
-            var candidates = ResolveIconCandidates(null, null, null, url);
-            if (candidates.Count == 0) return null;
+            var (candidates, pageUrls) = ResolveCandidatesAndPages(null, null, null, url);
+            var originFallbackKey = BuildOriginCacheKey(url);
+            if (candidates.Count == 0 && pageUrls.Count == 0 && string.IsNullOrEmpty(originFallbackKey)) return null;
 
             var cacheKey = ComputeHash($"|url|{url.Trim()}");
             if (MemoryCache.TryGetValue(cacheKey, out var cached) && cached != null && !cached.IsRecycled)
                 return cached;
 
-            return await FetchCircularBitmapAsync(context, cacheKey, candidates).ConfigureAwait(false);
+            return await FetchCircularBitmapAsync(context, cacheKey, candidates, pageUrls, originFallbackKey).ConfigureAwait(false);
         }
 
-        private static async Task<Bitmap?> FetchCircularBitmapAsync(Context context, string cacheKey, List<string> candidates)
+        /// <summary>
+        /// Caches a favicon bitmap received from WebChromeClient.OnReceivedIcon under the page origin key.
+        /// </summary>
+        public static void CacheWebViewIcon(Context context, string? url, Bitmap? rawBitmap)
+        {
+            try
+            {
+                if (rawBitmap == null || rawBitmap.IsRecycled || rawBitmap.Width < 24 || rawBitmap.Height < 24)
+                    return;
+
+                var originKey = BuildOriginCacheKey(url);
+                if (string.IsNullOrEmpty(originKey))
+                    return;
+
+                // Crop immediately before WebView can recycle rawBitmap
+                var circular = CreateCircularBitmap(rawBitmap, 100);
+                if (circular == null)
+                    return;
+
+                MemoryCache[originKey] = circular;
+
+                var cacheDir = System.IO.Path.Combine(context.CacheDir?.AbsolutePath ?? "", "client_icons");
+                var filePath = System.IO.Path.Combine(cacheDir, $"{originKey}.png");
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        System.IO.Directory.CreateDirectory(cacheDir);
+                        using var fs = System.IO.File.OpenWrite(filePath);
+                        circular.Compress(Bitmap.CompressFormat.Png, 100, fs);
+                    }
+                    catch { }
+                });
+            }
+            catch { }
+        }
+
+        private static string? BuildOriginCacheKey(string? url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return null;
+            if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)) return null;
+            if (!uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) &&
+                !uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            var host = uri.Host.ToLowerInvariant();
+            if (host == "localhost" || host == "127.0.0.1") return null;
+
+            var scheme = uri.Scheme.ToLowerInvariant();
+            var portPart = uri.IsDefaultPort ? "" : $":{uri.Port}";
+            return ComputeHash($"origin|{scheme}://{host}{portPart}");
+        }
+
+        private static async Task<Bitmap?> FetchCircularBitmapAsync(Context context, string cacheKey, List<string> candidates, List<string>? pageUrls = null, string? originFallbackKey = null)
         {
             try
             {
@@ -339,72 +418,230 @@ namespace nokandro
                 System.IO.Directory.CreateDirectory(cacheDir);
 
                 var filePath = System.IO.Path.Combine(cacheDir, $"{cacheKey}.png");
-
-                if (System.IO.File.Exists(filePath))
-                {
-                    try
-                    {
-                        var diskBmp = BitmapFactory.DecodeFile(filePath);
-                        if (diskBmp != null)
-                        {
-                            MemoryCache[cacheKey] = diskBmp;
-                            return diskBmp;
-                        }
-                    }
-                    catch { }
-                }
+                var diskBmp = TryLoadDiskBitmap(filePath, cacheKey);
+                if (diskBmp != null) return diskBmp;
 
                 // 2. Fetch from candidate URLs in order
                 foreach (var url in candidates)
                 {
-                    try
+                    var bmp = await TryDownloadAndCropAsync(url, filePath, cacheKey).ConfigureAwait(false);
+                    if (bmp != null) return bmp;
+                }
+
+                // 3. Discover custom icon URLs from HTML <link rel="icon" / "apple-touch-icon"> tags
+                if (pageUrls != null && pageUrls.Count > 0)
+                {
+                    var discovered = await DiscoverHtmlIconCandidatesAsync(pageUrls).ConfigureAwait(false);
+                    foreach (var url in discovered)
                     {
-                        using var response = await HttpClient.GetAsync(url).ConfigureAwait(false);
-                        if (!response.IsSuccessStatusCode) continue;
-
-                        // Skip HTML fallback responses (common on SPAs when asset not found)
-                        var mediaType = response.Content.Headers.ContentType?.MediaType;
-                        if (!string.IsNullOrEmpty(mediaType) && mediaType.Contains("text/html", StringComparison.OrdinalIgnoreCase))
-                            continue;
-
-                        var bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
-                        if (bytes == null || bytes.Length == 0) continue;
-
-                        var rawBitmap = await BitmapFactory.DecodeByteArrayAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
-                        if (rawBitmap == null) continue;
-
-                        rawBitmap = UserProfileLoader.ApplyExifOrientation(rawBitmap, bytes);
-
-                        // Filter out Google Favicon's 16x16 default earth icon dummy
-                        if (rawBitmap.Width <= 16 && rawBitmap.Height <= 16)
-                        {
-                            rawBitmap.Recycle();
-                            continue;
-                        }
-
-                        // Valid icon found! Crop and round to circular bitmap
-                        var circular = CreateCircularBitmap(rawBitmap, 100);
-                        rawBitmap.Recycle();
-
-                        if (circular != null)
-                        {
-                            try
-                            {
-                                using var fs = System.IO.File.OpenWrite(filePath);
-                                circular.Compress(Bitmap.CompressFormat.Png, 100, fs);
-                            }
-                            catch { }
-
-                            MemoryCache[cacheKey] = circular;
-                            return circular;
-                        }
+                        var bmp = await TryDownloadAndCropAsync(url, filePath, cacheKey).ConfigureAwait(false);
+                        if (bmp != null) return bmp;
                     }
-                    catch { }
+                }
+
+                // 4. Fallback to favicon previously captured from WebView OnReceivedIcon for this origin
+                if (!string.IsNullOrEmpty(originFallbackKey))
+                {
+                    if (MemoryCache.TryGetValue(originFallbackKey, out var originMem) && originMem != null && !originMem.IsRecycled)
+                        return originMem;
+
+                    var originPath = System.IO.Path.Combine(cacheDir, $"{originFallbackKey}.png");
+                    var originDisk = TryLoadDiskBitmap(originPath, originFallbackKey);
+                    if (originDisk != null) return originDisk;
                 }
             }
             catch { }
 
             return null;
+        }
+
+        private static Bitmap? TryLoadDiskBitmap(string filePath, string cacheKey)
+        {
+            if (!System.IO.File.Exists(filePath)) return null;
+            try
+            {
+                var diskBmp = BitmapFactory.DecodeFile(filePath);
+                if (diskBmp != null)
+                {
+                    MemoryCache[cacheKey] = diskBmp;
+                    return diskBmp;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static async Task<Bitmap?> TryDownloadAndCropAsync(string url, string filePath, string cacheKey)
+        {
+            try
+            {
+                using var response = await HttpClient.GetAsync(url).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode) return null;
+
+                // Skip HTML fallback responses (common on SPAs when asset not found)
+                var mediaType = response.Content.Headers.ContentType?.MediaType;
+                if (!string.IsNullOrEmpty(mediaType) && mediaType.Contains("text/html", StringComparison.OrdinalIgnoreCase))
+                    return null;
+
+                var bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                if (bytes == null || bytes.Length == 0) return null;
+
+                var rawBitmap = await BitmapFactory.DecodeByteArrayAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+                if (rawBitmap == null) return null;
+
+                rawBitmap = UserProfileLoader.ApplyExifOrientation(rawBitmap, bytes);
+
+                // Filter out Google Favicon's 16x16 default earth icon dummy; keep legitimate 16x16 site icons
+                var isGoogleFavicon = url.Contains("google.com/s2/favicons", StringComparison.OrdinalIgnoreCase);
+                if (isGoogleFavicon ? (rawBitmap.Width <= 16 && rawBitmap.Height <= 16) : (rawBitmap.Width < 16 && rawBitmap.Height < 16))
+                {
+                    rawBitmap.Recycle();
+                    return null;
+                }
+
+                // Valid icon found! Crop and round to circular bitmap
+                var circular = CreateCircularBitmap(rawBitmap, 100);
+                rawBitmap.Recycle();
+
+                if (circular != null)
+                {
+                    try
+                    {
+                        using var fs = System.IO.File.OpenWrite(filePath);
+                        circular.Compress(Bitmap.CompressFormat.Png, 100, fs);
+                    }
+                    catch { }
+
+                    MemoryCache[cacheKey] = circular;
+                    return circular;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static readonly Regex LinkTagRegex = new("<link\\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex AttrRegex = new("([a-zA-Z0-9_:-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))", RegexOptions.Compiled);
+
+        private static async Task<List<string>> DiscoverHtmlIconCandidatesAsync(List<string> pageUrls)
+        {
+            var discovered = new List<(string Url, int Priority, int Size)>();
+            const int maxBytes = 65536;
+            const int maxPages = 2;
+
+            foreach (var pageUrl in pageUrls.Take(maxPages))
+            {
+                try
+                {
+                    using var response = await HttpClient.GetAsync(pageUrl, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+                    if (!response.IsSuccessStatusCode) continue;
+
+                    var mediaType = response.Content.Headers.ContentType?.MediaType;
+                    if (!string.IsNullOrEmpty(mediaType) &&
+                        !mediaType.Contains("text/html", StringComparison.OrdinalIgnoreCase) &&
+                        !mediaType.Contains("application/xhtml+xml", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var buffer = new byte[maxBytes];
+                    int totalRead = 0;
+                    using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    {
+                        while (totalRead < maxBytes)
+                        {
+                            var read = await stream.ReadAsync(buffer, totalRead, maxBytes - totalRead).ConfigureAwait(false);
+                            if (read <= 0) break;
+                            totalRead += read;
+                        }
+                    }
+
+                    if (totalRead == 0) continue;
+                    var html = Encoding.UTF8.GetString(buffer, 0, totalRead);
+                    var baseUri = response.RequestMessage?.RequestUri ?? new Uri(pageUrl);
+
+                    foreach (Match tagMatch in LinkTagRegex.Matches(html))
+                    {
+                        string? rel = null;
+                        string? href = null;
+                        string? sizes = null;
+                        string? type = null;
+
+                        foreach (Match attrMatch in AttrRegex.Matches(tagMatch.Value))
+                        {
+                            var name = attrMatch.Groups[1].Value;
+                            var val = attrMatch.Groups[2].Success ? attrMatch.Groups[2].Value
+                                : attrMatch.Groups[3].Success ? attrMatch.Groups[3].Value
+                                : attrMatch.Groups[4].Value;
+
+                            if (name.Equals("rel", StringComparison.OrdinalIgnoreCase)) rel = val;
+                            else if (name.Equals("href", StringComparison.OrdinalIgnoreCase)) href = val;
+                            else if (name.Equals("sizes", StringComparison.OrdinalIgnoreCase)) sizes = val;
+                            else if (name.Equals("type", StringComparison.OrdinalIgnoreCase)) type = val;
+                        }
+
+                        if (string.IsNullOrWhiteSpace(rel) || string.IsNullOrWhiteSpace(href))
+                            continue;
+
+                        var relTokens = rel.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                        bool isAppleTouch = relTokens.Any(t =>
+                            t.Equals("apple-touch-icon", StringComparison.OrdinalIgnoreCase) ||
+                            t.Equals("apple-touch-icon-precomposed", StringComparison.OrdinalIgnoreCase));
+                        bool isIcon = relTokens.Any(t => t.Equals("icon", StringComparison.OrdinalIgnoreCase));
+
+                        if (!isAppleTouch && !isIcon)
+                            continue;
+
+                        href = href.Trim();
+                        if (href.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        if (!string.IsNullOrEmpty(type) && type.Contains("svg", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        if (!Uri.TryCreate(baseUri, href, out var resolved))
+                            continue;
+
+                        if (!resolved.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) &&
+                            !resolved.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        if (resolved.AbsolutePath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        int priority = isAppleTouch ? 0 : 1;
+                        int size = ParseMaxIconSize(sizes);
+                        discovered.Add((resolved.ToString(), priority, size));
+                    }
+
+                    if (discovered.Count > 0)
+                        break;
+                }
+                catch { }
+            }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var ordered = new List<string>();
+            foreach (var item in discovered.OrderBy(x => x.Priority).ThenByDescending(x => x.Size))
+            {
+                if (seen.Add(item.Url))
+                    ordered.Add(item.Url);
+            }
+            return ordered;
+        }
+
+        private static int ParseMaxIconSize(string? sizes)
+        {
+            if (string.IsNullOrWhiteSpace(sizes)) return 0;
+            int max = 0;
+            foreach (var token in sizes.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = token.Split('x', 'X');
+                if (parts.Length == 2 && int.TryParse(parts[0], out var w) && int.TryParse(parts[1], out var h))
+                {
+                    var dim = Math.Max(w, h);
+                    if (dim > max) max = dim;
+                }
+            }
+            return max;
         }
 
         private static Bitmap? CreateCircularBitmap(Bitmap source, int targetSize)

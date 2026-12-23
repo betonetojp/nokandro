@@ -39,7 +39,7 @@
                 android:text="N"
                 android:textSize="17sp"
                 android:fontFamily="sans-serif-medium"
-                android:textColor="@color/primary" />
+                android:textColor="@color/on_primary" />
 
             <ImageView
                 android:id="@+id/nip07SheetIcon"
@@ -139,8 +139,13 @@
         android:layout_width="wrap_content"
         android:layout_height="34dp"
         android:minHeight="0dp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:paddingTop="0dp"
+        android:paddingBottom="0dp"
         android:paddingStart="4dp"
         android:paddingEnd="8dp"
+        android:gravity="center"
         android:text="Show raw JSON"
         android:textSize="12sp"
         android:visibility="gone"

@@ -102,9 +102,10 @@ if (-not (Test-Path $unsignedApk)) {
 }
 
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
-$outApkName = "nokandro-v$versionName.apk"
+$filePrefix = if ($versionName -like "*-*") { "nokandro-preview-" } else { "nokandro-v" }
+$outApkName = "$filePrefix$versionName.apk"
 $outApk = Join-Path $releaseDir $outApkName
-$outSha = Join-Path $releaseDir "nokandro-v$versionName.sha256"
+$outSha = Join-Path $releaseDir "$filePrefix$versionName.sha256"
 $alignedApk = Join-Path $env:TEMP "nokandro-aligned-$versionName-$PID.apk"
 
 $securePass = Read-Host "Password for $NewKeystore" -AsSecureString

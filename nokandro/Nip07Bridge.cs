@@ -617,7 +617,7 @@ namespace nokandro
       value: nostrApi,
       enumerable: true,
       configurable: true,
-      writable: false
+      writable: true
     });
   } catch (_) {
     window.nostr = nostrApi;

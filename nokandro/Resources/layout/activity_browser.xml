@@ -131,8 +131,13 @@
                         android:layout_height="34dp"
                         android:minHeight="0dp"
                         android:minWidth="0dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingTop="0dp"
+                        android:paddingBottom="0dp"
                         android:paddingStart="14dp"
                         android:paddingEnd="14dp"
+                        android:gravity="center"
                         android:text="Go"
                         android:textSize="12.5sp" />
                 </LinearLayout>
@@ -195,8 +200,13 @@
                         android:layout_height="32dp"
                         android:minHeight="0dp"
                         android:minWidth="0dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingTop="0dp"
+                        android:paddingBottom="0dp"
                         android:paddingStart="10dp"
                         android:paddingEnd="10dp"
+                        android:gravity="center"
                         android:text="Clear"
                         android:textSize="12sp" />
                 </LinearLayout>

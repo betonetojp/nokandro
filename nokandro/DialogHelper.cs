@@ -39,6 +39,9 @@ namespace nokandro
         internal static Color PrimaryColor(Context context) =>
             new(context.GetColor(Resource.Color.primary));
 
+        internal static Color OnPrimaryColor(Context context) =>
+            new(context.GetColor(Resource.Color.on_primary));
+
         internal static Color OnSurfaceColor(Context context) =>
             new(context.GetColor(Resource.Color.on_surface));
 
