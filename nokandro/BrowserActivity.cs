@@ -3,6 +3,7 @@ using Android.Content;
 using Android.Content.PM;
 using Android.Graphics;
 using Android.OS;
+using Android.Provider;
 using Android.Text;
 using Android.Views;
 using Android.Views.InputMethods;
@@ -15,6 +16,7 @@ using AndroidX.Core.Content.PM;
 using AndroidX.Core.Graphics.Drawable;
 using Google.Android.Material.BottomSheet;
 using Google.Android.Material.Button;
+using Java.Interop;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -40,6 +42,8 @@ namespace nokandro
         public const string ExtraStandalone = "extra_standalone";
         private const int FileChooserRequestCode = 4071;
         private const int MaxTabs = 10;
+        private const int MaxDataDownloadBytes = 25 * 1024 * 1024;
+        private const string DownloadJsObjectName = "__nokandroDownload";
         private const string DesktopUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
         private sealed class BrowserTab
@@ -53,6 +57,7 @@ namespace nokandro
             public bool IsLoading { get; set; }
             public bool IsStandalone { get; set; }
             public bool IsShowingHome { get; set; } = true;
+            public bool IsDesktopMode { get; set; }
             public int LastProgress { get; set; }
             public HashSet<string> ActiveNip07Origins { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -89,7 +94,6 @@ namespace nokandro
 
         private IValueCallback? _fileUploadCallback;
         private string _mobileUserAgent = "";
-        private bool _isDesktopMode;
         private bool _isDestroyed;
         private bool _restoringTabs;
 
@@ -97,8 +101,6 @@ namespace nokandro
         {
             base.OnCreate(savedInstanceState);
             SetContentView(Resource.Layout.activity_browser);
-
-            _isDesktopMode = BrowserBookmarkStore.IsDesktopMode(this);
 
             BindViews();
             ResolveDefaultUserAgent();
@@ -145,7 +147,8 @@ namespace nokandro
                         CurrentUrl = isHome ? null : saved.Url,
                         CurrentTitle = isHome ? null : saved.Title,
                         IsShowingHome = isHome,
-                        IsStandalone = saved.IsStandalone
+                        IsStandalone = saved.IsStandalone,
+                        IsDesktopMode = saved.IsDesktopMode
                     };
                     _tabs.Add(tab);
                 }
@@ -183,7 +186,8 @@ namespace nokandro
                         Url = t.IsShowingHome ? null : t.CurrentUrl,
                         Title = t.IsShowingHome ? null : t.CurrentTitle,
                         IsShowingHome = t.IsShowingHome || string.IsNullOrWhiteSpace(t.CurrentUrl),
-                        IsStandalone = t.IsStandalone
+                        IsStandalone = t.IsStandalone,
+                        IsDesktopMode = t.IsDesktopMode
                     }).ToList()
                 };
                 BrowserBookmarkStore.SaveTabSession(this, session);
@@ -348,7 +352,7 @@ namespace nokandro
                 var defaultUa = settings.UserAgentString ?? "";
                 _mobileUserAgent = defaultUa.Replace("; wv", "", StringComparison.OrdinalIgnoreCase);
             }
-            settings.UserAgentString = _isDesktopMode ? DesktopUserAgent : _mobileUserAgent;
+            settings.UserAgentString = tab.IsDesktopMode ? DesktopUserAgent : _mobileUserAgent;
 
             try
             {
@@ -357,6 +361,9 @@ namespace nokandro
                 cookieMgr?.SetAcceptThirdPartyCookies(webView, true);
             }
             catch { }
+
+            try { webView.AddJavascriptInterface(new DownloadJsInterface(this), DownloadJsObjectName); } catch { }
+            webView.SetDownloadListener(new BrowserDownloadListener(this, tab));
 
             var bridge = new Nip07Bridge(
                 this,
@@ -1814,27 +1821,43 @@ namespace nokandro
                 }));
             }
 
+            var desktopRow = view.FindViewById<View>(Resource.Id.menuDesktopRow);
+            if (desktopRow != null)
+                desktopRow.Visibility = hasPage && active != null ? ViewStates.Visible : ViewStates.Gone;
+
             var desktopSw = view.FindViewById<Switch>(Resource.Id.menuDesktopSwitch);
-            if (desktopSw != null)
+            if (desktopSw != null && hasPage && active != null)
             {
-                desktopSw.Checked = _isDesktopMode;
+                desktopSw.Checked = active.IsDesktopMode;
                 desktopSw.CheckedChange += (s, e) =>
                 {
-                    _isDesktopMode = e.IsChecked;
-                    BrowserBookmarkStore.SetDesktopMode(this, _isDesktopMode);
-                    var ua = _isDesktopMode ? DesktopUserAgent : _mobileUserAgent;
-                    foreach (var t in _tabs)
+                    active.IsDesktopMode = e.IsChecked;
+                    SaveTabSession();
+                    if (active.WebView != null)
                     {
-                        try
-                        {
-                            if (t.WebView != null)
-                                t.WebView.Settings.UserAgentString = ua;
-                        }
-                        catch { }
+                        active.WebView.Settings.UserAgentString = active.IsDesktopMode ? DesktopUserAgent : _mobileUserAgent;
+                        if (!active.IsShowingHome) active.WebView.Reload();
                     }
-                    if (ActiveTab != null && !ActiveTab.IsShowingHome)
-                        ActiveTab.WebView?.Reload();
                 };
+            }
+
+            var clearSiteRow = view.FindViewById<View>(Resource.Id.menuClearSiteData);
+            var clearSiteText = view.FindViewById<TextView>(Resource.Id.menuClearSiteDataText);
+            var siteOrigin = hasPage ? Nip07PermissionStore.NormalizeOrigin(currentUrl) : null;
+            if (clearSiteRow != null)
+            {
+                var canClearSite = active != null && currentUrl != null && siteOrigin != null;
+                clearSiteRow.Visibility = canClearSite ? ViewStates.Visible : ViewStates.Gone;
+                if (canClearSite && clearSiteText != null)
+                    clearSiteText.Text = $"Clear site data ({Nip07PermissionStore.FormatDisplayHost(currentUrl)})";
+                if (canClearSite)
+                {
+                    clearSiteRow.SetOnClickListener(new ClickListener(() =>
+                    {
+                        sheet.Dismiss();
+                        ConfirmClearSiteData(active!, currentUrl!);
+                    }));
+                }
             }
 
             view.FindViewById<View>(Resource.Id.menuClearData)?.SetOnClickListener(new ClickListener(() =>
@@ -2072,10 +2095,89 @@ namespace nokandro
             DialogHelper.ApplyThemeColors(dlg, this);
         }
 
+        private void ConfirmClearSiteData(BrowserTab tab, string url)
+        {
+            var origin = Nip07PermissionStore.NormalizeOrigin(url);
+            var host = Nip07PermissionStore.FormatDisplayHost(url);
+            if (origin == null) return;
+
+            var dlg = DialogHelper.CreateBuilder(this)
+                .SetTitle($"Clear site data ({host})")
+                .SetMessage($"Clear site storage (localStorage / IndexedDB / Cache Storage), cookies, and this tab's history for {host}?\n\nOther sites, bookmarks, and NIP-07 permissions will be kept. (Note: HttpOnly cookies and shared HTTP cache can only be removed with \"Clear all browsing data\".)")
+                .SetPositiveButton("Clear", (_, _) =>
+                {
+                    try
+                    {
+                        WebStorage.Instance?.DeleteOrigin(origin);
+                        ExpireCookiesForUrl(url);
+                        tab.WebView?.ClearHistory();
+
+                        if (tab.WebView != null)
+                        {
+                            const string clearJs = """
+(() => {
+  try { localStorage.clear(); } catch (_) {}
+  try { sessionStorage.clear(); } catch (_) {}
+  try {
+    document.cookie.split(';').forEach(c => {
+      const name = c.split('=')[0].trim();
+      if (name) {
+        document.cookie = name + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+      }
+    });
+  } catch (_) {}
+  try {
+    if (window.caches && caches.keys) {
+      caches.keys().then(keys => keys.forEach(k => caches.delete(k)));
+    }
+  } catch (_) {}
+  return 'ok';
+})();
+""";
+                            tab.WebView.EvaluateJavascript(clearJs, new ValueCallback(() =>
+                            {
+                                try { tab.WebView?.Reload(); } catch { }
+                                Toast.MakeText(this, $"Cleared site data for {host}", ToastLength.Short)?.Show();
+                            }));
+                        }
+                        else
+                        {
+                            Toast.MakeText(this, $"Cleared site data for {host}", ToastLength.Short)?.Show();
+                        }
+                    }
+                    catch { }
+                })
+                .SetNegativeButton("Cancel", (_, _) => { })
+                .Create();
+            dlg.Show();
+            DialogHelper.ApplyThemeColors(dlg, this);
+        }
+
+        private static void ExpireCookiesForUrl(string url)
+        {
+            try
+            {
+                var cookieMgr = CookieManager.Instance;
+                var rawCookies = cookieMgr?.GetCookie(url);
+                if (cookieMgr != null && !string.IsNullOrWhiteSpace(rawCookies))
+                {
+                    foreach (var part in rawCookies.Split(';'))
+                    {
+                        var eq = part.IndexOf('=');
+                        var name = (eq >= 0 ? part[..eq] : part).Trim();
+                        if (!string.IsNullOrEmpty(name))
+                            cookieMgr.SetCookie(url, $"{name}=; Max-Age=0; path=/");
+                    }
+                    cookieMgr.Flush();
+                }
+            }
+            catch { }
+        }
+
         private void ConfirmClearBrowsingData()
         {
             var dlg = DialogHelper.CreateBuilder(this)
-                .SetTitle("Clear browsing data")
+                .SetTitle("Clear all browsing data")
                 .SetMessage("Clear cookies, cache, site storage, and recent history? Saved bookmarks and NIP-07 permissions will be kept.")
                 .SetPositiveButton("Clear", (_, _) =>
                 {
@@ -2480,6 +2582,263 @@ namespace nokandro
                 dlg.Show();
                 DialogHelper.ApplyThemeColors(dlg, _activity);
                 return true;
+            }
+        }
+
+        private void EnqueueHttpDownload(string url, string? userAgent, string? contentDisposition, string? mimeType)
+        {
+            try
+            {
+                var fileName = SanitizeFileName(URLUtil.GuessFileName(url, contentDisposition, mimeType), mimeType);
+                var req = new DownloadManager.Request(Android.Net.Uri.Parse(url));
+                req.SetTitle(fileName);
+                req.SetDescription(Nip07PermissionStore.FormatDisplayHost(url));
+                req.SetNotificationVisibility(DownloadVisibility.VisibleNotifyCompleted);
+                if (!string.IsNullOrWhiteSpace(mimeType))
+                    req.SetMimeType(mimeType);
+
+                try
+                {
+                    var cookies = CookieManager.Instance?.GetCookie(url);
+                    if (!string.IsNullOrWhiteSpace(cookies))
+                        req.AddRequestHeader("Cookie", cookies);
+                }
+                catch { }
+                if (!string.IsNullOrWhiteSpace(userAgent))
+                {
+                    try { req.AddRequestHeader("User-Agent", userAgent); } catch { }
+                }
+
+                req.SetDestinationInExternalPublicDir(Android.OS.Environment.DirectoryDownloads, fileName);
+
+                var dm = GetSystemService(DownloadService) as DownloadManager;
+                if (dm == null)
+                {
+                    OpenExternally(url);
+                    return;
+                }
+
+                dm.Enqueue(req);
+                Toast.MakeText(this, $"Downloading {fileName}…", ToastLength.Short)?.Show();
+            }
+            catch (Exception ex)
+            {
+                AppLog.W("BrowserDownload", "DownloadManager failed, opening externally: " + ex.Message);
+                OpenExternally(url);
+            }
+        }
+
+        private void SaveDataUrlToDownloads(string dataUrl, string? suggestedName, string? fallbackMimeType)
+        {
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var commaIdx = dataUrl.IndexOf(',');
+                    if (commaIdx < 5)
+                    {
+                        RunOnUiThread(() => Toast.MakeText(this, "Download failed: invalid data URL", ToastLength.Short)?.Show());
+                        return;
+                    }
+
+                    var header = dataUrl[5..commaIdx];
+                    var payload = dataUrl[(commaIdx + 1)..];
+                    var isBase64 = header.EndsWith(";base64", StringComparison.OrdinalIgnoreCase);
+                    if (isBase64)
+                        header = header[..^7];
+
+                    var mimePart = header.Split(';')[0].Trim();
+                    var mimeType = !string.IsNullOrWhiteSpace(mimePart)
+                        ? mimePart
+                        : (!string.IsNullOrWhiteSpace(fallbackMimeType) ? fallbackMimeType : "application/octet-stream");
+
+                    byte[] bytes;
+                    if (isBase64)
+                    {
+                        if (payload.Length > (long)(MaxDataDownloadBytes * 1.4))
+                        {
+                            RunOnUiThread(() => Toast.MakeText(this, "Download too large (max 25 MB)", ToastLength.Short)?.Show());
+                            return;
+                        }
+                        bytes = Convert.FromBase64String(payload);
+                    }
+                    else
+                    {
+                        bytes = Encoding.UTF8.GetBytes(Uri.UnescapeDataString(payload));
+                    }
+
+                    if (bytes.Length > MaxDataDownloadBytes)
+                    {
+                        RunOnUiThread(() => Toast.MakeText(this, "Download too large (max 25 MB)", ToastLength.Short)?.Show());
+                        return;
+                    }
+
+                    var fileName = SanitizeFileName(suggestedName, mimeType);
+                    if (Build.VERSION.SdkInt >= BuildVersionCodes.Q)
+                    {
+#pragma warning disable CA1416
+                        var resolver = ContentResolver;
+                        if (resolver == null) return;
+                        var values = new ContentValues();
+                        values.Put(MediaStore.IMediaColumns.DisplayName, fileName);
+                        values.Put(MediaStore.IMediaColumns.MimeType, mimeType);
+                        values.Put(MediaStore.IMediaColumns.RelativePath, Android.OS.Environment.DirectoryDownloads);
+                        values.Put(MediaStore.IMediaColumns.IsPending, 1);
+
+                        var uri = resolver.Insert(MediaStore.Downloads.ExternalContentUri, values);
+                        if (uri == null) throw new InvalidOperationException("MediaStore insert returned null");
+
+                        using (var outStream = resolver.OpenOutputStream(uri))
+                        {
+                            if (outStream == null) throw new InvalidOperationException("Could not open output stream");
+                            outStream.Write(bytes, 0, bytes.Length);
+                            outStream.Flush();
+                        }
+
+                        values.Clear();
+                        values.Put(MediaStore.IMediaColumns.IsPending, 0);
+                        resolver.Update(uri, values, null, null);
+#pragma warning restore CA1416
+                    }
+                    else
+                    {
+                        var dir = GetExternalFilesDir(Android.OS.Environment.DirectoryDownloads);
+                        if (dir == null) throw new InvalidOperationException("Downloads directory unavailable");
+                        if (!dir.Exists()) dir.Mkdirs();
+                        var outPath = System.IO.Path.Combine(dir.AbsolutePath, fileName);
+                        System.IO.File.WriteAllBytes(outPath, bytes);
+                    }
+
+                    RunOnUiThread(() => Toast.MakeText(this, $"Saved {fileName} to Downloads", ToastLength.Short)?.Show());
+                }
+                catch (Exception ex)
+                {
+                    AppLog.W("BrowserDownload", "SaveDataUrl failed: " + ex.Message);
+                    RunOnUiThread(() => Toast.MakeText(this, "Download failed: " + ex.Message, ToastLength.Short)?.Show());
+                }
+            });
+        }
+
+        private static string SanitizeFileName(string? rawName, string? mimeType)
+        {
+            var name = (rawName ?? "").Trim();
+            foreach (var ch in System.IO.Path.GetInvalidFileNameChars())
+                name = name.Replace(ch, '_');
+            name = name.Replace('/', '_').Replace('\\', '_').Trim('.');
+
+            if (string.IsNullOrWhiteSpace(name))
+                name = "download_" + DateTimeOffset.UtcNow.ToString("yyyyMMdd_HHmmss");
+
+            if (!name.Contains('.') && !string.IsNullOrWhiteSpace(mimeType))
+            {
+                try
+                {
+                    var ext = MimeTypeMap.Singleton?.GetExtensionFromMimeType(mimeType);
+                    if (!string.IsNullOrWhiteSpace(ext))
+                        name += "." + ext;
+                }
+                catch { }
+            }
+            return name;
+        }
+
+        private sealed class ValueCallback : Java.Lang.Object, IValueCallback
+        {
+            private readonly Action _onDone;
+            public ValueCallback(Action onDone) => _onDone = onDone;
+            public void OnReceiveValue(Java.Lang.Object? value) => _onDone();
+        }
+
+        internal sealed class DownloadJsInterface : Java.Lang.Object
+        {
+            private readonly BrowserActivity _activity;
+            public DownloadJsInterface(BrowserActivity activity) => _activity = activity;
+
+            [JavascriptInterface]
+            [Export("saveDataUrl")]
+            public void SaveDataUrl(string? dataUrl, string? fileName, string? mimeType)
+            {
+                if (string.IsNullOrWhiteSpace(dataUrl)) return;
+                _activity.SaveDataUrlToDownloads(dataUrl, fileName, mimeType);
+            }
+
+            [JavascriptInterface]
+            [Export("onDownloadError")]
+            public void OnDownloadError(string? message)
+            {
+                _activity.RunOnUiThread(() =>
+                    Toast.MakeText(_activity, "Download failed: " + (message ?? "unknown error"), ToastLength.Short)?.Show());
+            }
+        }
+
+        private sealed class BrowserDownloadListener : Java.Lang.Object, IDownloadListener
+        {
+            private readonly BrowserActivity _activity;
+            private readonly BrowserTab _tab;
+
+            public BrowserDownloadListener(BrowserActivity activity, BrowserTab tab)
+            {
+                _activity = activity;
+                _tab = tab;
+            }
+
+            public void OnDownloadStart(string? url, string? userAgent, string? contentDisposition, string? mimetype, long contentLength)
+            {
+                if (string.IsNullOrWhiteSpace(url)) return;
+
+                if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    _activity.EnqueueHttpDownload(url, userAgent, contentDisposition, mimetype);
+                    return;
+                }
+
+                if (url.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var name = URLUtil.GuessFileName(url, contentDisposition, mimetype);
+                    _activity.SaveDataUrlToDownloads(url, name, mimetype);
+                    return;
+                }
+
+                if (url.StartsWith("blob:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var wv = _tab.WebView;
+                    if (wv == null) return;
+                    var guessedName = URLUtil.GuessFileName(url, contentDisposition, mimetype);
+                    var jsUrl = Nip46Json.EscapeJsonString(url);
+                    var jsName = Nip46Json.EscapeJsonString(guessedName ?? "");
+                    var jsMime = Nip46Json.EscapeJsonString(mimetype ?? "");
+                    var js = $$"""
+(() => {
+  const blobUrl = {{jsUrl}};
+  const fileName = {{jsName}};
+  const fallbackMime = {{jsMime}};
+  fetch(blobUrl)
+    .then(res => res.blob())
+    .then(blob => {
+      if (blob.size > 26214400) {
+        window.{{DownloadJsObjectName}}?.onDownloadError('File too large (max 25 MB)');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        window.{{DownloadJsObjectName}}?.saveDataUrl(String(reader.result || ''), fileName, blob.type || fallbackMime);
+      };
+      reader.onerror = () => {
+        window.{{DownloadJsObjectName}}?.onDownloadError('Failed to read blob');
+      };
+      reader.readAsDataURL(blob);
+    })
+    .catch(err => {
+      window.{{DownloadJsObjectName}}?.onDownloadError(String(err && err.message ? err.message : err));
+    });
+})();
+""";
+                    wv.EvaluateJavascript(js, null);
+                    return;
+                }
+
+                _activity.OpenExternally(url);
             }
         }
 

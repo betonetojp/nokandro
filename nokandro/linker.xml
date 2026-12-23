@@ -16,6 +16,7 @@
     <type fullname="nokandro.BrowserBookmarkStore+SavedTabSession" preserve="all" />
     <type fullname="nokandro.Nip07Bridge+WebMessageListenerImpl" preserve="all" />
     <type fullname="nokandro.Nip07Bridge+FallbackJsInterface" preserve="all" />
+    <type fullname="nokandro.BrowserActivity+DownloadJsInterface" preserve="all" />
   </assembly>
   <!-- Dialog/UI; assembly-wide preserve (replaces per-widget list). Button colors: SetTextColor in code. -->
   <assembly fullname="Mono.Android" preserve="all" />

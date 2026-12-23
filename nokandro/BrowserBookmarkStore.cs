@@ -39,6 +39,7 @@ namespace nokandro
             public string? Title { get; set; }
             public bool IsShowingHome { get; set; } = true;
             public bool IsStandalone { get; set; }
+            public bool IsDesktopMode { get; set; }
         }
 
         public sealed class SavedTabSession
