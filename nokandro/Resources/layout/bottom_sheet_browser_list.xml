@@ -65,7 +65,8 @@
         android:textColor="@color/on_surface_variant"
         android:visibility="gone" />
 
-    <ScrollView
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/browserListScrollView"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:fadeScrollbars="false">
@@ -75,6 +76,6 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical" />
-    </ScrollView>
+    </androidx.core.widget.NestedScrollView>
 
 </LinearLayout>

@@ -80,7 +80,8 @@
             android:textSize="12.5sp" />
     </LinearLayout>
 
-    <ScrollView
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/tabsScrollView"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:fadeScrollbars="false">
@@ -90,6 +91,6 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical" />
-    </ScrollView>
+    </androidx.core.widget.NestedScrollView>
 
 </LinearLayout>

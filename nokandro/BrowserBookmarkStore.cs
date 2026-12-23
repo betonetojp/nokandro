@@ -17,6 +17,7 @@ namespace nokandro
         private const string KeyBookmarks = "pref_bookmarks_json";
         private const string KeyHistory = "pref_history_json";
         private const string KeyDesktopMode = "pref_desktop_mode";
+        private const string KeyTopAddressBar = "pref_top_address_bar";
         private const string KeySavedTabs = "pref_saved_tabs_json";
         private const int MaxHistoryCount = 20;
 
@@ -65,6 +66,12 @@ namespace nokandro
 
         public static void SetDesktopMode(Context context, bool enabled) =>
             Prefs(context)?.Edit()?.PutBoolean(KeyDesktopMode, enabled)?.Apply();
+
+        public static bool IsTopAddressBar(Context context) =>
+            Prefs(context)?.GetBoolean(KeyTopAddressBar, false) ?? false;
+
+        public static void SetTopAddressBar(Context context, bool enabled) =>
+            Prefs(context)?.Edit()?.PutBoolean(KeyTopAddressBar, enabled)?.Apply();
 
         public static string NormalizeUrlForMatch(string? url)
         {
