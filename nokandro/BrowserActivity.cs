@@ -41,6 +41,26 @@ namespace nokandro
         public const string ActionOpenBrowser = "com.nokakoi.nokandro.ACTION_OPEN_BROWSER";
         public const string ExtraUrl = "extra_url";
         public const string ExtraStandalone = "extra_standalone";
+
+        public static Intent CreateOpenUrlIntent(Context context, string url, bool openInBuiltInBrowser, bool isStandalone = false)
+        {
+            var isHttp = url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                || url.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+
+            if (openInBuiltInBrowser && isHttp)
+            {
+                var intent = new Intent(context, typeof(BrowserActivity));
+                intent.SetAction(ActionOpenBrowser);
+                intent.PutExtra(ExtraUrl, url);
+                intent.PutExtra(ExtraStandalone, isStandalone);
+                intent.SetFlags(Android.Content.ActivityFlags.NewTask | Android.Content.ActivityFlags.SingleTop);
+                return intent;
+            }
+
+            var externalIntent = new Intent(Intent.ActionView, Android.Net.Uri.Parse(url));
+            externalIntent.SetFlags(Android.Content.ActivityFlags.NewTask);
+            return externalIntent;
+        }
         private const int FileChooserRequestCode = 4071;
         private const int MaxTabs = 20;
         private const int MaxLiveWebViews = 6;
@@ -2105,14 +2125,9 @@ namespace nokandro
                     try
                     {
                         var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(url));
-                        var id = "nip07_" + Nip46Json.BytesToHex(hashBytes)[..16];
+                        var id = $"nip07_{Nip46Json.BytesToHex(hashBytes)[..12]}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds():x}";
 
-                        var launchIntent = new Intent(this, typeof(BrowserActivity));
-                        launchIntent.SetAction(Intent.ActionView);
-                        launchIntent.SetData(Android.Net.Uri.Parse(url));
-                        launchIntent.PutExtra(ExtraUrl, url);
-                        launchIntent.PutExtra(ExtraStandalone, true);
-                        launchIntent.AddFlags(Android.Content.ActivityFlags.NewTask | Android.Content.ActivityFlags.ClearTop);
+                        var launchIntent = CreateOpenUrlIntent(this, url, openInBuiltInBrowser: true, isStandalone: true);
 
                         var icon = bmp != null && !bmp.IsRecycled
                             ? IconCompat.CreateWithBitmap(bmp)

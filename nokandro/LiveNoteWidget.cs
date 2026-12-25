@@ -177,6 +177,16 @@ namespace nokandro
             var prefs = context.GetSharedPreferences("nokandro_prefs", FileCreationMode.Private);
             var relayUrl = prefs?.GetString("pref_relay", "wss://relay-jp.nostr.wirednet.jp/");
 
+            var openInBrowser = true;
+            var widgetClientUrl = SettingsRepository.DEFAULT_WIDGET_CLIENT_URL;
+            try
+            {
+                var settings = new SettingsRepository(context);
+                openInBrowser = settings.WidgetOpenInBrowser;
+                widgetClientUrl = settings.WidgetClientUrl;
+            }
+            catch { }
+
             var currentPost = LiveNoteStore.GetCurrentPost(context);
 
             bool isTts = NostrService.IsRunning
@@ -321,9 +331,8 @@ namespace nokandro
                             var npub = NostrKeyDecoder.EncodeHexToNpub(normPubkey);
                             if (!string.IsNullOrEmpty(npub))
                             {
-                                var profileUrl = $"https://nokakoi.com/app/{npub}";
-                                var profileIntent = new Intent(Intent.ActionView, Android.Net.Uri.Parse(profileUrl));
-                                profileIntent.SetFlags(ActivityFlags.NewTask);
+                                var profileUrl = SettingsRepository.BuildWidgetLinkUrl(widgetClientUrl, npub);
+                                var profileIntent = BrowserActivity.CreateOpenUrlIntent(context, profileUrl, openInBrowser, isStandalone: false);
                                 var piProfile = PendingIntent.GetActivity(context, 300 + widgetId, profileIntent, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
                                 remoteViews.SetOnClickPendingIntent(Resource.Id.liveNoteAvatar, piProfile);
                             }
@@ -381,7 +390,7 @@ namespace nokandro
                     var timeStr = elapsed < 60 ? "Just now" : elapsed < 3600 ? $"{elapsed / 60}m ago" : $"{elapsed / 3600}h ago";
                     remoteViews.SetTextViewText(Resource.Id.liveNoteTime, timeStr);
 
-                    // Open in nokakoi Button
+                    // Open in configured client/browser Button
                     var effectiveRelay = !string.IsNullOrWhiteSpace(currentPost.Relay) ? currentPost.Relay : relayUrl;
                     var postKind = currentPost.Kind > 0 ? currentPost.Kind : 1;
                     var bech32Ref = NostrKeyDecoder.EncodeNevent(currentPost.Id, effectiveRelay, currentPost.Pubkey, postKind)
@@ -399,9 +408,8 @@ namespace nokandro
                         }
                         catch { }
 
-                        var openUrl = $"https://nokakoi.com/app/{bech32Ref}";
-                        var openIntent = new Intent(Intent.ActionView, Android.Net.Uri.Parse(openUrl));
-                        openIntent.SetFlags(ActivityFlags.NewTask);
+                        var openUrl = SettingsRepository.BuildWidgetLinkUrl(widgetClientUrl, bech32Ref);
+                        var openIntent = BrowserActivity.CreateOpenUrlIntent(context, openUrl, openInBrowser, isStandalone: false);
                         var piOpen = PendingIntent.GetActivity(context, 200 + widgetId, openIntent, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
                         remoteViews.SetOnClickPendingIntent(Resource.Id.liveNoteOpenBtn, piOpen);
                     }

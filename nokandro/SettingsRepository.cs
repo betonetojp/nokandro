@@ -232,5 +232,68 @@ namespace nokandro
             get => _prefs.GetString(PREF_VOICE_OTHER, null);
             set => _prefs.Edit()?.PutString(PREF_VOICE_OTHER, value).Apply();
         }
+
+        public const string PREF_WIDGET_OPEN_IN_BROWSER = "pref_widget_open_in_browser";
+        public const string PREF_WIDGET_CLIENT_URL = "pref_widget_client_url";
+        public const string DEFAULT_WIDGET_CLIENT_URL = "https://nokakoi.com/app/";
+
+        public bool WidgetOpenInBrowser
+        {
+            get => _prefs.GetBoolean(PREF_WIDGET_OPEN_IN_BROWSER, true);
+            set => _prefs.Edit()?.PutBoolean(PREF_WIDGET_OPEN_IN_BROWSER, value).Apply();
+        }
+
+        public string WidgetClientUrl
+        {
+            get
+            {
+                var saved = _prefs.GetString(PREF_WIDGET_CLIENT_URL, null);
+                return string.IsNullOrWhiteSpace(saved) ? DEFAULT_WIDGET_CLIENT_URL : saved.Trim();
+            }
+            set => _prefs.Edit()?.PutString(PREF_WIDGET_CLIENT_URL, value?.Trim() ?? "").Apply();
+        }
+
+        public static string BuildWidgetLinkUrl(string? templateOrBase, string bech32Ref)
+        {
+            var trimmed = string.IsNullOrWhiteSpace(templateOrBase)
+                ? DEFAULT_WIDGET_CLIENT_URL
+                : templateOrBase.Trim();
+
+            string result;
+            if (trimmed.Contains("{id}", StringComparison.OrdinalIgnoreCase))
+            {
+                result = trimmed.Replace("{id}", bech32Ref, StringComparison.OrdinalIgnoreCase);
+            }
+            else if (trimmed.EndsWith('/') || trimmed.EndsWith('=') || trimmed.EndsWith('#') || trimmed.EndsWith('?') || trimmed.EndsWith(':'))
+            {
+                result = trimmed + bech32Ref;
+            }
+            else
+            {
+                result = trimmed + "/" + bech32Ref;
+            }
+
+            if (result.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                || result.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || result.StartsWith("nostr:", StringComparison.OrdinalIgnoreCase))
+            {
+                return result;
+            }
+
+            return DEFAULT_WIDGET_CLIENT_URL + bech32Ref;
+        }
+
+        public static string BuildWidgetLinkUrl(Context context, string bech32Ref)
+        {
+            try
+            {
+                var repo = new SettingsRepository(context);
+                return BuildWidgetLinkUrl(repo.WidgetClientUrl, bech32Ref);
+            }
+            catch
+            {
+                return DEFAULT_WIDGET_CLIENT_URL + bech32Ref;
+            }
+        }
     }
 }

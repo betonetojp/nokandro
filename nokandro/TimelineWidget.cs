@@ -91,9 +91,9 @@ namespace nokandro
                             var npub = NostrKeyDecoder.EncodeHexToNpub(normPubkey);
                             if (!string.IsNullOrEmpty(npub))
                             {
-                                var openUrl = $"https://nokakoi.com/app/{npub}";
-                                var openIntent = new Intent(Intent.ActionView, Android.Net.Uri.Parse(openUrl));
-                                openIntent.SetFlags(ActivityFlags.NewTask);
+                                var settings = new SettingsRepository(context);
+                                var openUrl = SettingsRepository.BuildWidgetLinkUrl(settings.WidgetClientUrl, npub);
+                                var openIntent = BrowserActivity.CreateOpenUrlIntent(context, openUrl, settings.WidgetOpenInBrowser, isStandalone: false);
                                 context.StartActivity(openIntent);
                             }
                         }
@@ -117,9 +117,9 @@ namespace nokandro
                         {
                             try
                             {
-                                var openUrl = $"https://nokakoi.com/app/{bech32Ref}";
-                                var openIntent = new Intent(Intent.ActionView, Android.Net.Uri.Parse(openUrl));
-                                openIntent.SetFlags(ActivityFlags.NewTask);
+                                var settings = new SettingsRepository(context);
+                                var openUrl = SettingsRepository.BuildWidgetLinkUrl(settings.WidgetClientUrl, bech32Ref);
+                                var openIntent = BrowserActivity.CreateOpenUrlIntent(context, openUrl, settings.WidgetOpenInBrowser, isStandalone: false);
                                 context.StartActivity(openIntent);
                             }
                             catch { }

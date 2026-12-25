@@ -923,6 +923,63 @@ namespace nokandro
                     catch { }
                 };
             }
+
+            var widgetOpenInBrowserSwitch = FindViewById<Switch>(Resource.Id.widgetOpenInBrowserSwitch);
+            var widgetClientUrlEdit = FindViewById<EditText>(Resource.Id.widgetClientUrlEdit);
+            if (widgetOpenInBrowserSwitch != null)
+            {
+                widgetOpenInBrowserSwitch.Checked = _settingsRepo.WidgetOpenInBrowser;
+                widgetOpenInBrowserSwitch.CheckedChange += (s, e) =>
+                {
+                    try
+                    {
+                        _settingsRepo.WidgetOpenInBrowser = e.IsChecked;
+                        LiveNoteWidget.UpdateAllWidgets(this);
+                    }
+                    catch { }
+                };
+            }
+            if (widgetClientUrlEdit != null)
+            {
+                widgetClientUrlEdit.Text = _settingsRepo.WidgetClientUrl;
+                widgetClientUrlEdit.AfterTextChanged += (s, e) =>
+                {
+                    try
+                    {
+                        _settingsRepo.WidgetClientUrl = widgetClientUrlEdit.Text?.Trim() ?? "";
+                    }
+                    catch { }
+                };
+                widgetClientUrlEdit.FocusChange += (s, e) =>
+                {
+                    if (!e.HasFocus)
+                    {
+                        try
+                        {
+                            var normalized = _settingsRepo.WidgetClientUrl;
+                            if (!string.Equals(widgetClientUrlEdit.Text, normalized, StringComparison.Ordinal))
+                                widgetClientUrlEdit.Text = normalized;
+                            LiveNoteWidget.UpdateAllWidgets(this);
+                        }
+                        catch { }
+                    }
+                };
+                widgetClientUrlEdit.EditorAction += (s, e) =>
+                {
+                    if (e.ActionId == Android.Views.InputMethods.ImeAction.Done
+                        || e.ActionId == Android.Views.InputMethods.ImeAction.Go)
+                    {
+                        try
+                        {
+                            var normalized = _settingsRepo.WidgetClientUrl;
+                            if (!string.Equals(widgetClientUrlEdit.Text, normalized, StringComparison.Ordinal))
+                                widgetClientUrlEdit.Text = normalized;
+                            LiveNoteWidget.UpdateAllWidgets(this);
+                        }
+                        catch { }
+                    }
+                };
+            }
             if (offTimerMinutesEdit != null)
             {
                 offTimerMinutesEdit.FocusChange += (s, e) =>
@@ -2230,6 +2287,17 @@ namespace nokandro
                 {
                     if (relay != null) edit.PutString(PREF_RELAY, relay.Text ?? string.Empty);
                     if (npub != null) edit.PutString(PREF_NPUB, npub.Text ?? string.Empty);
+                    var widgetUrlEdit = FindViewById<EditText>(Resource.Id.widgetClientUrlEdit);
+                    if (widgetUrlEdit != null)
+                    {
+                        var prevWidgetUrl = _settingsRepo.WidgetClientUrl;
+                        var nextWidgetUrl = widgetUrlEdit.Text?.Trim() ?? "";
+                        edit.PutString(SettingsRepository.PREF_WIDGET_CLIENT_URL, nextWidgetUrl);
+                        if (!string.Equals(prevWidgetUrl, string.IsNullOrWhiteSpace(nextWidgetUrl) ? SettingsRepository.DEFAULT_WIDGET_CLIENT_URL : nextWidgetUrl, StringComparison.Ordinal))
+                        {
+                            try { LiveNoteWidget.UpdateAllWidgets(this); } catch { }
+                        }
+                    }
                     // Only persist nsec when the field still has a valid key — never wipe storage with "".
                     var nsecText = nsec?.Text?.Trim() ?? string.Empty;
                     if (nsecText.StartsWith("nsec1", StringComparison.Ordinal))
