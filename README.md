@@ -8,7 +8,7 @@ Package name: `com.nokakoi.nokandro`
 
 ## Overview
 
-`nokandro` is a lightweight Android app that connects to the Nostr protocol. It reads incoming posts using TTS (Text-to-Speech), shares your "Now Playing" music status, and acts as a remote signer for both **NIP-46** (Bunker / nostrconnect) and **NIP-55** (`nostrsigner:` + content provider). The UI is split into **Main** and **Signer** tabs.
+`nokandro` is a lightweight Android app that connects to the Nostr protocol. It reads incoming posts using TTS (Text-to-Speech), shares your "Now Playing" music status, includes a built-in **NIP-07** browser, and acts as a remote signer for both **NIP-46** (Bunker / nostrconnect) and **NIP-55** (`nostrsigner:` + content provider). The UI is split into **Main** and **Signer** tabs.
 
 ## Main Features
 
@@ -17,18 +17,19 @@ Package name: `com.nokakoi.nokandro`
 - **Profile Avatar**: Fetches your Nostr profile metadata (kind: 0) via WebSocket and displays your profile picture as a circular avatar inside the npub field (with memory and disk caching).
 - **Text-to-Speech (TTS)**: Reads incoming posts from followed users (configurable).
 - **Now Playing**: Detects music playing on your device (via notification listener) and publishes it as a Nostr status (kind: 30315).
+- **NIP-07 Built-in Browser**: Fullscreen multi-tab WebView (up to 20 tabs with LRU memory management) that injects `window.nostr` (`getPublicKey`, `signEvent`, `getRelays`, `nip04`, `nip44`) before page scripts load. Includes per-origin Material 3 permission approval bottom sheets (with warning previews for sensitive kinds `0`, `3`, `10000`, `10002`), default and custom bookmarks/history, file downloads (`http`/`https`/`data:`/`blob:`), per-tab Desktop site mode, per-site/all browsing data clear, smart new-tab link opening, link/image long-press menus, URL bar swipe tab switching, top/bottom address bar toggle, home screen shortcuts (**Add to Home screen**), and an app-icon long-press shortcut.
 - **NIP-46 Remote Signer**: Acts as a remote signer (`bunker://` and `nostrconnect://`) so external Nostr clients can request event signing and encryption/decryption without exposing private keys. Multiple concurrent sessions and client website icon fetching (including PWA and GitHub Pages subpaths) are supported.
 - **Client Activity Tracking & Status Log History**: Tap the Bunker or NostrConnect status chips to view recent in-memory communication logs with Copy and Clear options. Client cards display relative last-used timestamps (e.g. `5m ago`, `Never active • Paired 3d ago`) and the last executed method (e.g. `sign_event (kind 1)`), automatically sorting active sessions above inactive or obsolete ones for easy cleanup.
 - **NIP-55 Signer**: Handles `nostrsigner:` intents and NIP-55 content provider methods (`SIGN_EVENT`, `NIP04_DECRYPT`, etc.) for external signer-compatible clients.
 - **NIP-55 Permission Manager**: Organizes remembered permissions grouped by caller application with app icons and names, collapsible permission cards, human-readable kind annotations, Allowed/Rejected badges, and batch clear per application.
-- **Modern UI & Sticky Footer**: Material Design 3 styling with a persistent sticky footer showing real-time service status (Running/Stopped badges), off timer remaining time, and quick controls.
+- **Modern UI & Sticky Footer**: Material Design 3 styling with a sticky footer (shown on the Main tab only) displaying real-time service status (Running/Stopped badges), off timer remaining time, and quick controls.
 - **Boot auto-start (optional)**: Bunker can be auto-started after device reboot via a switch in the Signer tab.
 - Retrieves the follow list, public mute list, and muted words list for filtering.
 - Different TTS voices can be specified for followed users and others.
 - **Off timer**: Automatically stops the service after a configurable number of minutes. Can be toggled ON/OFF even while the service is running (duration can be edited while stopped).
 - **Turn off Off timer when it ends**: When enabled, the Off timer switch will automatically turn OFF when the timer expires.
 - **Relay list fetch**: Fetches your relay list (kind: 10002) from known relays and lets you pick one.
-- **Home screen widgets**: Includes three widgets: a 2x1 **Nostr Post** quick toggle & post widget, a 4x2 **Nostr Live Note** widget (single-post stream with history navigation, avatars, reactions, `Open` in nokakoi, and service/TTS/Timer controls), and a resizable vertically scrollable **Nostr Timeline** widget (4x4 default, up to 50 recent posts & reactions with per-row nokakoi open and star reaction).
+- **Home screen widgets**: Includes four widgets: a 2x1 **Nostr Post** quick toggle & post widget, a 2x1 **Browser** launcher widget (resizable to 1x1), a 4x2 **Nostr Live Note** widget (single-post stream with history navigation, avatars, reactions, `Open`, and service/TTS/Timer controls), and a resizable vertically scrollable **Nostr Timeline** widget (4x4 default, up to 50 recent posts & reactions with per-row open and star reaction). Widget links use the configurable built-in/external browser and URL template in the Main tab's **Widgets** card.
 - **Steganography TTS decoding**: Automatically decodes and speaks hidden text embedded with Unicode Plane 14 tag characters (sexy gyouza) during text-to-speech without extra overhead.
 - **Monochrome Notification Icon**: Silhouette notification vector icon (`ic_stat_nokandro`) with dynamic tinting for full compatibility with modern Android versions (Google Pixel, Android 12-15) without solid circular masking.
 - **Quick Settings Tiles**: Adds two Android Quick Settings tiles (`nokandro` for service ON/OFF and `nokandro TTS` for speaking/mute toggle) accessible from the system notification shade; long-pressing either tile opens the app.
@@ -51,7 +52,7 @@ Package name: `com.nokakoi.nokandro`
 
 ## Main Tab
 
-- **App Title & Version (In-App Updater)**: Tap the version number (top right) to check for updates. When a newer version is available on GitHub Releases, a gold badge displays `vCurrent -> vNew`. Tapping it opens an update dialog with rich formatted markdown release notes and download size, allowing you to download and install the update directly inside the app (first-time update will prompt to enable "Install unknown apps" in Settings).
+- **App Title, Version & Browser Button**: Tap the globe icon in the top-right toolbar to launch the built-in NIP-07 browser. Tap the version number to check for updates. When a newer version is available on GitHub Releases, a gold badge displays `vCurrent -> vNew`. Tapping it opens an update dialog with rich formatted markdown release notes and download size, allowing you to download and install the update directly inside the app (first-time update will prompt to enable "Install unknown apps" in Settings).
 - **Your npub & Profile Avatar**: Your Nostr public key (bech32 `npub...` or hex). nokandro automatically queries relays for your `kind: 0` profile metadata and displays your profile picture as a circular avatar in the input field.
 - **Your nsec (optional)**: Your Nostr private key (bech32 `nsec...`). Required for publishing "Now Playing" status and for the Signer (Bunker) feature. Entering an nsec automatically derives the corresponding npub.
 - **Relay**: The URL of the relay to connect to. Use the **v** button to fetch your relay list (kind: 10002) and select one.
@@ -73,7 +74,10 @@ Package name: `com.nokakoi.nokandro`
 - **Broadcast Now Playing**: Toggle to enable publishing your current music track to Nostr. Requires "Notification Listener" permission and a valid nsec.
 - **Off timer**: When enabled, the service will automatically stop after the specified number of minutes. A countdown is displayed while running, and you can toggle Off timer ON/OFF even while the service is running (minutes can be changed while stopped).
 - **Turn off Off timer when it ends**: When enabled, the Off timer switch will automatically turn OFF when the timer expires.
-- **Sticky Footer**: Stays pinned at the bottom of the screen. Shows live service state badges (Running / Stopped), off timer countdown, and the Start / Stop button.
+- **Widgets**:
+  - **Open links in built-in browser**: Toggle ON (default) to open links from `Nostr Live Note` and `Nostr Timeline` widgets in the built-in NIP-07 browser, or OFF to open them in your external browser.
+  - **Widget link URL (optional `{id}`)**: Customize the destination URL opened by widget post/profile taps (default: `https://nokakoi.com/app/`). If `{id}` is included (e.g. `https://rabbit.syusui.net/#/{id}`), it is replaced with the `nevent`/`npub`; otherwise the ID is appended to the end. Leaving it blank falls back to the default.
+- **Sticky Footer**: Stays pinned at the bottom of the Main tab. Shows live service state badges (Running / Stopped), off timer countdown, and the Start / Stop button.
 - **(Last Content)**: Displays the most recent message received.
 
 ## Signer Tab (NIP-46 Remote Signer & NIP-55 Signer)
@@ -119,6 +123,10 @@ Saved permissions (both granted and rejected choices when "Remember my choice" i
 - **Status Badges**: Clear visual badges for Allowed and Rejected permissions.
 - **Management Controls**: Revoke an individual permission using its **Remove** button, or remove all permissions for an application at once with the **Clear** button.
 
+### NIP-07 Browser Permissions
+
+Displays remembered permissions granted to websites inside the built-in NIP-07 browser, grouped by origin, allowing you to inspect or revoke saved approvals at any time.
+
 [Note]: Enter your `nsec` in the Main tab before using the Bunker or nostrconnect features.
 - `bunker://`: New clients are auto-authorized when they present the current bunker URI secret; after pairing, the secret rotates (one new client per URI snapshot). Previously paired clients reconnect without the secret. **Remove** also rotates the secret. **Reset Secret** clears all pairings and requires a new URI for everyone.
 - `nostrconnect://`: The client must send the correct `secret` in `connect`; invalid secrets are rejected. The signer returns the URI `secret` in the connect response `result` for the client to validate.
@@ -127,10 +135,12 @@ For detailed documentation on the remote signer feature, see [BUNKER.md](BUNKER.
 
 ## Widget & Tasker
 
-- **Home screen widgets**: nokandro provides three home screen widgets in the Android widget picker:
+- **Home screen widgets**: nokandro provides four home screen widgets in the Android widget picker:
   - **Nostr Post** (2x1): Displays **Quick Post** on its label. Tap the icon to start/stop the service, or tap the label to open the quick post dialog.
-  - **Nostr Live Note** (4x2, resizable): Single-note real-time reader with circular `kind: 0` author avatars (automatic EXIF orientation correction; tap the avatar to open the author's profile in `nokakoi` via `https://nokakoi.com/app/npub1...`), `kind: 7` incoming reaction display, `Open` button to view the note in `nokakoi` (`https://nokakoi.com/app/nevent1...`), `☆ React` / `★ Reacted` star button, 50-post history navigation (`«` / `‹` / `›` / `»` and left/right touch zones, expandable up to 100 posts while keeping the viewed post on new arrivals), accidental-tap prevention on margins, and top-bar controls for service toggle (icon), `TTS`/`Muted`, `Timer`, and `Post`.
-  - **Nostr Timeline** (4x4 default, resizable): Vertically scrollable timeline (`ListView`) showing up to 50 recent posts and incoming reactions in chronological order. Each row displays a circular avatar (`kind: 0` cached with 24h refresh; tap the avatar to open the author's profile in `nokakoi`), author name (`petname` → `kind: 0` `display_name`/`name`, with unfollowed authors dimmed in gray), relative timestamp, shortened post body (up to 4 lines), and a `☆`/`★` reaction button; tapping a row opens the note in `nokakoi`, and tapping `☆` sends a star reaction synced with Nostr Live Note. Includes top-bar controls for service toggle (icon), `TTS`/`Muted`, `Timer`, and `Post`.
+  - **Browser** (2x1, resizable to 1x1): Opens the built-in NIP-07 browser directly while preserving open tabs.
+  - **Nostr Live Note** (4x2, resizable): Single-note real-time reader with circular `kind: 0` author avatars (automatic EXIF orientation correction; tap the avatar to open the author's profile), `kind: 7` incoming reaction display, `Open` button to view the note, `☆ React` / `★ Reacted` star button, 50-post history navigation (`«` / `‹` / `›` / `»` and left/right touch zones, expandable up to 100 posts while keeping the viewed post on new arrivals), accidental-tap prevention on margins, and top-bar controls for service toggle (icon), `TTS`/`Muted`, `Timer`, and `Post`.
+  - **Nostr Timeline** (4x4 default, resizable): Vertically scrollable timeline (`ListView`) showing up to 50 recent posts and incoming reactions in chronological order. Each row displays a circular avatar (`kind: 0` cached with 24h refresh; tap the avatar to open the author's profile), author name (`petname` → `kind: 0` `display_name`/`name`, with unfollowed authors dimmed in gray), relative timestamp, shortened post body (up to 4 lines), and a `☆`/`★` reaction button; tapping a row opens the note, and tapping `☆` sends a star reaction synced with Nostr Live Note. Includes top-bar controls for service toggle (icon), `TTS`/`Muted`, `Timer`, and `Post`.
+  - Links tapped in **Nostr Live Note** and **Nostr Timeline** follow the **Open links in built-in browser** and **Widget link URL** settings in the Main tab's **Widgets** card (default: `https://nokakoi.com/app/` in the built-in NIP-07 browser).
 - **Tasker / automation**: Send broadcast intents to control the service:
   - `com.nokakoi.nokandro.ACTION_START` - Start the service using saved preferences.
   - `com.nokakoi.nokandro.ACTION_STOP` - Stop the service.
@@ -202,7 +212,7 @@ When installing an update directly from within nokandro for the first time, Andr
 <a id="japanese"></a>
 ## 概要
 
-`nokandro` は Nostr プロトコルに接続し、受信したメッセージを TTS（音声合成）で読み上げたり、再生中の音楽情報（Now Playing）を共有したり、**NIP-46**（Bunker / nostrconnect）および **NIP-55**（`nostrsigner:` + ContentProvider）リモート署名として動作する Android アプリです。UIは **Main** タブと **Signer** タブに分かれています。
+`nokandro` は Nostr プロトコルに接続し、受信したメッセージを TTS（音声合成）で読み上げたり、再生中の音楽情報（Now Playing）を共有したり、内蔵 **NIP-07** ブラウザや **NIP-46**（Bunker / nostrconnect）および **NIP-55**（`nostrsigner:` + ContentProvider）リモート署名として動作する Android アプリです。UIは **Main** タブと **Signer** タブに分かれています。
 
 ## 主な機能
 
@@ -211,17 +221,18 @@ When installing an update directly from within nokandro for the first time, Andr
 - **プロフィールアバター表示**: WebSocket 経由で自身の Nostr プロフィールメタデータ (kind: 0) を取得し、`Your npub` 欄の左側に円形アバター写真を表示します（メモリおよびディスクキャッシュ対応）。
 - **読み上げ (TTS)**: フォロー中のユーザー等の投稿を読み上げます（有効時）。
 - **Now Playing**: 端末で再生中の音楽（通知リスナー経由）を検知し、Nostrステータス (kind: 30315) として投稿します。
+- **NIP-07 内蔵ブラウザ**: ページ読み込み前に `window.nostr`（`getPublicKey`, `signEvent`, `getRelays`, `nip04`, `nip44`）を注入する全画面・複数タブ対応 WebView（最大 20 タブ、LRU 省メモリ管理）。オリジン単位の Material 3 承認ボトムシート（危険な kind `0` / `3` / `10000` / `10002` の警告プレビュー付き）、ブックマーク・履歴、ファイルダウンロード（`http`/`https`/`data:`/`blob:`）、タブごとの PC 版サイト切替、サイト別／全体の閲覧データ削除、別サイトリンクのスマート新規タブ遷移、リンク／画像長押しメニュー、URL バー横スワイプでのタブ切替、アドレスバー上下配置の切替、ホーム画面ショートカット作成（**Add to Home screen**）、アプリアイコン長押しショートカットに対応しています。
 - **NIP-46 リモート署名**: 外部の Nostr クライアントからの署名・暗号化/復号リクエストに応答するリモート署名機能です（`bunker://` および `nostrconnect://` に対応）。クライアントの Web アイコン取得（PWA apple-touch-icon や GitHub Pages サブパス対応）や表示名のインライン編集が可能です。
 - **クライアント活動履歴とステータスログ履歴**: Bunker および NostrConnect のステータス表示をタップして直近の通信・接続ログをダイアログ（Copy / Clear 対応）で確認可能。また、クライアントカードには直近の活動日時（例: `5m ago`, `Never active • Paired 3d ago`）と最後に実行されたメソッド（例: `sign_event (kind 1)`）が表示され、直近利用順に自動ソートされるため、放置された不要なクライアントを簡単に判別・削除できます。
 - **NIP-55 Signer**: 外部署名対応クライアント向けに `nostrsigner:` と NIP-55 ContentProvider（`SIGN_EVENT`, `NIP04_DECRYPT` など）をサポートします。
 - **NIP-55 権限マネージャー**: 保存された権限を呼び出し元アプリごとにアプリアイコン・名前付きカードでグループ化。展開/折りたたみ、わかりやすいイベント種別注釈、Allowed/Rejected バッジ、アプリ単位の一括削除（Clear）に対応しています。
-- **モダンUI & スティッキーフッター**: Material Design 3 に準拠。画面下部に常駐するフッターにリアルタイムのサービス稼働状況（Running/Stopped バッジ）やオフタイマー残時間を表示します。
+- **モダンUI & スティッキーフッター**: Material Design 3 に準拠。Main タブ下部に常駐するフッターにリアルタイムのサービス稼働状況（Running/Stopped バッジ）やオフタイマー残時間を表示します。
 - **端末再起動時の自動起動（任意）**: Signer タブのスイッチで、端末再起動後に Bunker を自動起動できます。
 - 指定した `npub` に基づくフォローリスト・ミュートリスト・ミュートワードを取得し、読み上げの判定やフィルタリングを行います。
 - **オフタイマー**: 指定時間後にサービスを自動停止します。サービス起動中でもオン/オフを切り替えられます（分数の変更は停止中のみ）。
 - **Turn off Off timer when it ends**: 有効にすると、Off timer が終了した時に自動的に Off timer スイッチが OFF になります。
 - **リレーリスト取得**: リレーリスト (kind: 10002) を取得して接続先を選択できます。
-- **ホーム画面ウィジェット**: 3 種類のウィジェットを搭載しています。サービスの ON/OFF とクイック投稿ができる 2x1「**Nostr Post**」、1 件ずつじっくり読める 4x2「**Nostr Live Note**」（履歴ナビ・アバター・リアクション・`Open`・TTS/Timer 操作）、縦スクロールで直近 50 件を一覧表示できるリサイズ対応「**Nostr Timeline**」（行タップで nokakoi 表示・行ごとの `☆/★` リアクション対応）。
+- **ホーム画面ウィジェット**: 4 種類のウィジェットを搭載しています。サービスの ON/OFF とクイック投稿ができる 2x1「**Nostr Post**」、内蔵ブラウザを起動できる 2x1「**Browser**」（1x1 リサイズ対応）、1 件ずつじっくり読める 4x2「**Nostr Live Note**」（履歴ナビ・アバター・リアクション・`Open`・TTS/Timer 操作）、縦スクロールで直近 50 件を一覧表示できるリサイズ対応「**Nostr Timeline**」（行タップで投稿表示・行ごとの `☆/★` リアクション対応）。リンクの起動先（内蔵／外部ブラウザ）および遷移 URL は Main タブの **Widgets** カードから設定できます。
 - **セクシー餃子の読み上げ対応**: Unicode Plane 14 タグ文字で不可視埋め込みされた隠しテキスト（セクシー餃子）を自動復号し、音声合成（TTS）で自然に読み上げます。
 - **通知アイコンのシルエット対応**: Google Pixel や Android 12〜15 などの新しい端末で通知アイコンが丸く塗りつぶされる問題に対応した、背景透明・単色ストロークのベクターアイコン（`ic_stat_nokandro`）を搭載。
 - **クイック設定タイル（Quick Settings Tile）**: Android のクイック設定パネルから、ホーム画面やアプリへ戻らずにワンタップでサービス ON/OFF（`nokandro`）および読み上げ ON/OFF（`nokandro TTS`）を切り替えられます（タイル長押しでアプリを起動）。
@@ -244,7 +255,7 @@ When installing an update directly from within nokandro for the first time, Andr
 
 ## Main タブ
 
-- **タイトル・バージョン（In-App Updater）**: 右上のバージョン番号をタップすると、GitHub Releases の最新版をチェックします。更新がある場合は金色バッジ（`v現在 -> v最新`）が表示されます。タップするとマークダウン整形されたリリースノートとファイルサイズが表示され、アプリ内から直接 APK をダウンロードしてインストールできます（初回アップデート時は設定画面で「不明なアプリのインストール」を許可する案内が表示されます）。
+- **タイトル・バージョン・ブラウザ起動ボタン**: ツールバー右上の地球アイコンをタップすると NIP-07 内蔵ブラウザを開きます。バージョン番号をタップすると、GitHub Releases の最新版をチェックします。更新がある場合は金色バッジ（`v現在 -> v最新`）が表示されます。タップするとマークダウン整形されたリリースノートとファイルサイズが表示され、アプリ内から直接 APK をダウンロードしてインストールできます（初回アップデート時は設定画面で「不明なアプリのインストール」を許可する案内が表示されます）。
 - **Your npub & プロフィールアバター**: 自分の公開鍵 (`npub...` または hex)。リレーからプロフィールメタデータ (kind: 0) を自動取得し、入力欄の左側に円形アバターとして表示します。
 - **Your nsec (任意)**: 自分の秘密鍵 (`nsec...`)。「Now Playing」の投稿や Signer（Bunker）機能に必要です。入力すると npub が自動的に導出されます。
 - **Relay**: 接続先リレーの URL。**v** ボタンでリレーリスト (kind: 10002) を取得して選択できます。
@@ -266,7 +277,10 @@ When installing an update directly from within nokandro for the first time, Andr
 - **Broadcast Now Playing**: 再生中の音楽情報を Nostr に投稿する機能の ON/OFF。ON にするには通知リスナー権限と nsec が必要です。
 - **Off timer**: 有効にすると、指定した分数の経過後にサービスを自動停止します。実行中はカウントダウンが表示され、サービス起動中でもオン/オフの切り替えが可能です（分数の変更は停止中のみ）。
 - **Turn off Off timer when it ends**: 有効にすると、Off timer が終了した時に自動的に Off timer スイッチが OFF になります。
-- **スティッキーフッター**: 画面下部に固定表示。各サービスのリアルタイム稼働状況（Running / Stopped バッジ）、タイマー残時間、Start / Stop ボタンを配置。
+- **Widgets**:
+  - **Open links in built-in browser**: ON（デフォルト）で `Nostr Live Note` / `Nostr Timeline` ウィジェットのリンクを NIP-07 内蔵ブラウザで開き、OFF で外部ブラウザで開きます。
+  - **Widget link URL (optional `{id}`)**: ウィジェットの投稿・プロフィールタップ時の遷移先 URL をカスタマイズできます（デフォルト: `https://nokakoi.com/app/`）。`{id}` を含む場合（例: `https://rabbit.syusui.net/#/{id}`）は `nevent` / `npub` に置換され、含まない場合は末尾に連結されます。空欄にするとデフォルトに戻ります。
+- **スティッキーフッター**: Main タブ下部に固定表示。各サービスのリアルタイム稼働状況（Running / Stopped バッジ）、タイマー残時間、Start / Stop ボタンを配置。
 - **(Last Content)**: 最後に受信したメッセージが表示されます。
 
 ## Signer タブ（NIP-46 リモート署名 & NIP-55 Signer）
@@ -312,6 +326,10 @@ Signer タブは NIP-46 リモート署名および NIP-55 外部署名機能を
 - **ステータスバッジ**: Allowed（許可）/ Rejected（拒否）がひと目で判別できるバッジで表示されます。
 - **削除コントロール**: 不要になった権限は個別の **Remove** ボタンで破棄できるほか、アプリ単位の **Clear** ボタンで当該アプリの全権限を一括破棄できます。
 
+### NIP-07 ブラウザ権限の管理
+
+NIP-07 内蔵ブラウザで各サイトに許可・保存した権限をオリジン単位で一覧表示し、いつでも確認・削除できます。
+
 [注意]: Bunker や nostrconnect を使用するには Main タブで `nsec` を入力してください。
 - bunker:// は新規接続時に現在の URI の secret が必要です。ペア成功後に secret がローテします（同じ URI を別の新規 pubkey に使い回せません）。既知クライアントは secret なしで再接続。**Remove** でもローテ。**Reset Secret** で全ペア削除＋新 URI。
 - nostrconnect:// は接続応答の `result` に URI の `secret` を返します。クライアントが検証します。
@@ -320,10 +338,12 @@ Signer タブは NIP-46 リモート署名および NIP-55 外部署名機能を
 
 ## ウィジェット & Tasker
 
-- **ホーム画面ウィジェット**: Android のウィジェット一覧から用途に合わせて 3 種類を配置できます。
+- **ホーム画面ウィジェット**: Android のウィジェット一覧から用途に合わせて 4 種類を配置できます。
   - **Nostr Post**（2x1）: 画面上のラベルは **Quick Post** と表示されます。アイコンタップでサービスの ON/OFF、ラベルタップでクイック投稿ダイアログを開けます。
-  - **Nostr Live Note**（4x2・リサイズ対応）: 1 件ずつリアルタイムに閲覧できるウィジェット。円形アバター（`kind: 0`・Exif 向き自動補正、アバタータップで `nokakoi` のプロフィール `https://nokakoi.com/app/npub1...` を開く）、受信リアクション（`kind: 7`）表示、`Open`（`nokakoi` の `nevent1...` で開く）、`☆ React` / `★ Reacted` ボタン、通常 50 件（過去投稿閲覧中は新着時に最大 100 件キープして表示位置を維持、最新復帰時に自動トリミング）の履歴ナビゲーション（`«` / `‹` / `›` / `»` および左右タッチ領域）、下部余白の誤タップ防止、上部バーからのサービス ON/OFF（アイコン）・`TTS`/`Muted`・`Timer`・`Post` 操作に対応。
-  - **Nostr Timeline**（標準 4x4・縦横リサイズ対応）: 直近 50 件の投稿・受信リアクションを縦スクロール（`ListView`）で一覧表示できるタイムラインウィジェット。各行に円形アバター（`kind: 0` 24 時間 TTL 自動更新対応、アバタータップで `nokakoi` のプロフィールを開く）・投稿者名（`petname` → `kind: 0` の `display_name`/`name`、非フォローはグレー表示で区別）・相対時刻・本文（最大 4 行・URL 短縮）・`☆`/`★` ボタンを備え、行タップでその投稿を `nokakoi` で開き、`☆` タップでスターリアクション送信（Nostr Live Note とも状態同期）が可能です。上部バーからサービス ON/OFF（アイコン）・`TTS`/`Muted`・`Timer`・`Post` 操作も行えます。
+  - **Browser**（2x1・1x1 リサイズ対応）: 開いていたタブを保持したまま NIP-07 内蔵ブラウザを直接起動します。
+  - **Nostr Live Note**（4x2・リサイズ対応）: 1 件ずつリアルタイムに閲覧できるウィジェット。円形アバター（`kind: 0`・Exif 向き自動補正、アバタータップでプロフィールを開く）、受信リアクション（`kind: 7`）表示、`Open`（投稿を開く）、`☆ React` / `★ Reacted` ボタン、通常 50 件（過去投稿閲覧中は新着時に最大 100 件キープして表示位置を維持、最新復帰時に自動トリミング）の履歴ナビゲーション（`«` / `‹` / `›` / `»` および左右タッチ領域）、下部余白の誤タップ防止、上部バーからのサービス ON/OFF（アイコン）・`TTS`/`Muted`・`Timer`・`Post` 操作に対応。
+  - **Nostr Timeline**（標準 4x4・縦横リサイズ対応）: 直近 50 件の投稿・受信リアクションを縦スクロール（`ListView`）で一覧表示できるタイムラインウィジェット。各行に円形アバター（`kind: 0` 24 時間 TTL 自動更新対応、アバタータップでプロフィールを開く）・投稿者名（`petname` → `kind: 0` の `display_name`/`name`、非フォローはグレー表示で区別）・相対時刻・本文（最大 4 行・URL 短縮）・`☆`/`★` ボタンを備え、行タップでその投稿を開き、`☆` タップでスターリアクション送信（Nostr Live Note とも状態同期）が可能です。上部バーからサービス ON/OFF（アイコン）・`TTS`/`Muted`・`Timer`・`Post` 操作も行えます。
+  - **Nostr Live Note** / **Nostr Timeline** から開くリンク先とブラウザ（内蔵／外部）は、Main タブの **Widgets** カードで変更できます（デフォルト: 内蔵ブラウザで `https://nokakoi.com/app/`）。
 - **Tasker / 自動化**: ブロードキャスト Intent でサービスを制御できます。
   - `com.nokakoi.nokandro.ACTION_START` - 保存済みの設定でサービスを開始。
   - `com.nokakoi.nokandro.ACTION_STOP` - サービスを停止。

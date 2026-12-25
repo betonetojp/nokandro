@@ -11,16 +11,17 @@ match: '^nokandro-v.*\.apk$'
 # release_source: ./release/nokandro-v0.33.0.apk
 
 name: nokandro
-summary: Nostr TTS reader, Now Playing broadcaster, and NIP-46/NIP-55 remote signer
+summary: Nostr TTS reader, NIP-07 browser, Now Playing broadcaster, and NIP-46/NIP-55 signer
 description: |
-  nokandro is a lightweight Android app for Nostr that combines real-time Text-to-Speech (TTS) reading, "Now Playing" music status broadcasting, home screen widgets, and both NIP-46 (Bunker / nostrconnect) and NIP-55 Android remote signing.
+  nokandro is a lightweight Android app for Nostr that combines real-time Text-to-Speech (TTS) reading, a built-in NIP-07 browser, "Now Playing" music status broadcasting, home screen widgets, and both NIP-46 (Bunker / nostrconnect) and NIP-55 Android remote signing.
 
   ### Key Features
+  - **NIP-07 Built-in Browser**: Fullscreen multi-tab WebView with `window.nostr` injection, per-origin permission prompts, bookmarks/history, file downloads, and home screen shortcuts.
   - **NIP-46 Remote Signer**: Supports `bunker://` and `nostrconnect://` sessions with multi-relay support, QR code pairing, sensitive kind approval prompts, and activity history.
   - **NIP-55 Signer**: Handles `nostrsigner:` intents and ContentProvider signing with per-app permission management and signing log history.
   - **Text-to-Speech (TTS)**: Reads incoming posts and reactions in real time with follow/mute filtering, custom voices, speech rate control, and off timer.
   - **Now Playing**: Publishes currently playing music from media notifications as Nostr status events (`kind: 30315`).
-  - **Home Screen Widgets & Quick Settings Tiles**: Includes Quick Post, Live Note, and scrollable Timeline widgets plus Quick Settings tiles and Tasker broadcast support.
+  - **Home Screen Widgets & Quick Settings Tiles**: Includes Quick Post, Browser, Live Note, and scrollable Timeline widgets (with configurable built-in/external browser and URL template) plus Quick Settings tiles and Tasker broadcast support.
   - **Secure Key Storage**: Stores `nsec` locally encrypted with Android Keystore / Jetpack Security.
 
 license: MIT
@@ -38,6 +39,8 @@ images:
 tags:
   - nostr
   - signer
+  - nip-07
+  - browser
   - nip-46
   - nip-55
   - bunker
@@ -46,6 +49,7 @@ tags:
 supported_nips:
   - "01"
   - "04"
+  - "07"
   - "19"
   - "25"
   - "36"
