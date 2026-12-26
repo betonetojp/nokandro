@@ -69,9 +69,10 @@ namespace nokandro
             if (relayPreview.Length > 56)
                 relayPreview = relayPreview[..56] + "...";
 
+            var permsSummary = Nip46Permissions.FormatCompactSummary(parsed.Perms);
             var message = string.IsNullOrEmpty(displayName)
-                ? $"Client: {shortPk}\nRelay: {relayPreview}\n\nConnect this app as a remote signer?"
-                : $"Client: {displayName}\n({shortPk})\nRelay: {relayPreview}\n\nConnect this app as a remote signer?";
+                ? $"Client: {shortPk}\nRelay: {relayPreview}\n{permsSummary}\n\nConnect this app as a remote signer?"
+                : $"Client: {displayName}\n({shortPk})\nRelay: {relayPreview}\n{permsSummary}\n\nConnect this app as a remote signer?";
 
             var dlg = DialogHelper.CreateBuilder(this)
                 .SetTitle("NostrConnect request")

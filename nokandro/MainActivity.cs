@@ -3344,24 +3344,7 @@ namespace nokandro
 
         private void RemovePersistedNostrConnectClient(string clientPubkey)
         {
-            try
-            {
-                var prefs = GetSharedPreferences(PREFS_NAME, FileCreationMode.Private);
-                var existing = prefs?.GetString(PREF_NC_CLIENTS, "") ?? "";
-                if (string.IsNullOrEmpty(existing)) return;
-
-                var list = new List<string>(existing.Split('\n', StringSplitOptions.RemoveEmptyEntries));
-                list.RemoveAll(u =>
-                {
-                    if (NostrConnectUri.TryParse(u, out var p) && p != null)
-                        return p.ClientPubkey == clientPubkey;
-                    return false;
-                });
-
-                var edit = prefs?.Edit();
-                if (edit != null) { edit.PutString(PREF_NC_CLIENTS, string.Join('\n', list)); edit.Apply(); }
-            }
-            catch { }
+            BunkerClientStore.RemovePersistedNostrConnectClient(this, clientPubkey);
         }
 
         private void UpdateBunkerStatusDisplay(string text, bool isRunning, bool isStarting = false)

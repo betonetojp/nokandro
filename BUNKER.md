@@ -221,9 +221,10 @@ nokandro は、Android 端末上の他アプリから安全に署名を行うた
 | `nip44_decrypt` | NIP-44 復号 | `[third_party_pubkey, ciphertext]` | 復号平文 |
 | `ping` | 接続確認 | なし | `"pong"` |
 | `get_relays` | セッションのリレー一覧を取得 | なし | リレー URL 配列 JSON |
-| `switch_relays` | 推奨リレーへの切り替え提案 | なし | リレー URL 配列または `"null"` |
-| `describe` | サポートメソッド一覧の取得 | なし | メソッド名配列（`switch_relays` / `get_relays` 等を含む） |
-| `disconnect` / `logout` | セッションの切断 | なし | `"ack"` |
+| `switch_relays` | 推奨リレーへの切り替え提案（変更不要時は `"null"`） | なし | リレー URL 配列または `"null"` |
+| `describe` | サポートメソッド一覧の取得 | なし | メソッド名配列（`logout` / `switch_relays` / `get_relays` 等を含む） |
+| `logout` | セッション終了・サイナー側の登録削除（`"ack"` 返却後に永続登録・セッションを削除） | なし | `"ack"` |
+| `disconnect` | セッションの一時切断（互換用・メモリ上の接続状態のみ解除） | なし | `"ack"` |
 
 ### sign_event の動作
 
@@ -248,7 +249,9 @@ nokandro は、Android 端末上の他アプリから安全に署名を行うた
 - **nostrconnect://**: クライアントが生成した URI にシークレットが含まれます。nokandro が `connect` レスポンスを返す際にシークレットを提示します。
 - **bunker://** では、一度ペアリングしたクライアント（`BunkerClientStore` に保存）が再接続する場合、シークレットチェックをスキップして接続を許可します（Amber と同様の UX）。**新規クライアント**は bunker URI のグローバル secret が一致すれば自動的にペアリングされます。
 - **nostrconnect://** では、接続応答の `result` に URI の `secret` を返します。クライアント側で検証が必要です。ディープリンクはオーバーレイ確認ダイアログ（および通知）を経て接続します。
-- **bunker://** のグローバル secret は **新規ペア成功時**と **Remove** 時にローテします（**1 URI = 1 新規オンボード**。古い URI の secret で別 pubkey の新規ペアは不可）。画面上の bunker URI とコピーは `ACTION_BUNKER_URI_CHANGED` で即更新。既知クライアントは新 URI なしで再接続可能。**Reset Secret** で全ペア削除＋次回起動時に新 URI。
+- **bunker://** のグローバル secret は **新規ペア成功時**と **Remove** 時にローテします（**1 URI = 1 新規オンボード**。古い／不正な secret での新規 `connect` は NIP-46 に従い応答せず無視されます）。画面上の bunker URI とコピーは `ACTION_BUNKER_URI_CHANGED` で即更新。既知クライアントは新 URI なしで再接続可能（再接続時に権限の無断昇格は不可）。**Reset Secret** で全ペア削除＋次回起動時に新 URI。
+- **イベント検証と未接続拒否**: 受信した `kind: 24133` イベントは NIP-01 の `id`（SHA-256）および BIP-340 Schnorr 署名を検証したうえで処理します。未認証・未接続クライアントからの `connect` 以外のメソッド（`get_public_key` 等を含む）はすべて拒否されます。
+- **`logout` による自動削除**: クライアントから NIP-46 の `logout` を受信すると、`"ack"` を返却したうえで `bunker://` の永続ペア情報や `nostrconnect://` のセッション・保存済み URI を自動削除し、以降の要求を拒否します。
 
 ### 接続クライアント管理
 
@@ -435,7 +438,7 @@ kind:24133 のリクエストペイロードは `?iv=` の有無で NIP-04 / NIP
 
 - **シークレットの一致を確認**
   - 新規クライアントの場合、URI を正確にコピー&ペーストしてください（末尾の空白や改行に注意）。
-  - Status に `Secret mismatch` または `invalid secret` エラーが表示される場合、URI（とくに `secret=`）が古い可能性があります。Signer タブの **Copy bunker URI** で表示中の最新 URI を使ってください（新規ペア成功後・**Remove** 後に secret は変わります）。
+  - Status に `connect → ignored (invalid or expired secret)` が表示される場合、URI（とくに `secret=`）が古い可能性があります（NIP-46 に従い、古い／不正な secret にはエラー応答を返さず無視します）。Signer タブの **Copy bunker URI** で表示中の最新 URI を使ってください（新規ペア成功後・**Remove** 後に secret は変わります）。
   - すべてのペアをやり直す場合のみ **Reset Secret** -> Bunker 再起動で新しい URI を配布してください。
   - 既に認証済みのクライアントが再接続する場合、シークレットチェックは省略されます。
 

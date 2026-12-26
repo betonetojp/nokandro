@@ -132,6 +132,45 @@ namespace nokandro
             return ComputeEventId(pubkey, createdAt, kind, tagsList, content);
         }
 
+        /// <summary>
+        /// Verifies NIP-01 event id (SHA-256) and BIP-340 Schnorr signature.
+        /// </summary>
+        public static bool VerifyEventSignature(JsonElement ev)
+        {
+            try
+            {
+                if (ev.ValueKind != JsonValueKind.Object) return false;
+
+                if (!ev.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.String) return false;
+                if (!ev.TryGetProperty("pubkey", out var pkEl) || pkEl.ValueKind != JsonValueKind.String) return false;
+                if (!ev.TryGetProperty("created_at", out var ctEl) || !ctEl.TryGetInt64(out var createdAt)) return false;
+                if (!ev.TryGetProperty("kind", out var kEl) || !kEl.TryGetInt32(out var kind)) return false;
+                if (!ev.TryGetProperty("tags", out var tagsEl) || tagsEl.ValueKind != JsonValueKind.Array) return false;
+                if (!ev.TryGetProperty("content", out var contentEl) || contentEl.ValueKind != JsonValueKind.String) return false;
+                if (!ev.TryGetProperty("sig", out var sigEl) || sigEl.ValueKind != JsonValueKind.String) return false;
+
+                var idHex = idEl.GetString();
+                var pubkeyHex = pkEl.GetString();
+                var sigHex = sigEl.GetString();
+                var content = contentEl.GetString() ?? "";
+
+                if (!NostrCrypto.TryHexToBytes(idHex, 32, out var claimedIdBytes)) return false;
+                if (!NostrCrypto.TryHexToBytes(pubkeyHex, 32, out var pubkeyBytes)) return false;
+                if (!NostrCrypto.TryHexToBytes(sigHex, 64, out var sigBytes)) return false;
+
+                var tagsList = ParseTags(tagsEl);
+                var computedIdBytes = ComputeEventId(pubkeyHex!, createdAt, kind, tagsList, content);
+                if (!CryptographicOperations.FixedTimeEquals(computedIdBytes, claimedIdBytes))
+                    return false;
+
+                return NostrCrypto.VerifyBip340(computedIdBytes, sigBytes, pubkeyBytes);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static string SignUnsignedEvent(string unsignedJson, string pubkeyHex, byte[] privKey)
         {
             using var evDoc = JsonDocument.Parse(unsignedJson);

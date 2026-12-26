@@ -289,6 +289,14 @@ namespace nokandro
                     {
                         var store = new BunkerClientStore(context);
                         store.RecordPairing(parsed.ClientPubkey, parsed.GetClientName());
+                        if (!string.IsNullOrEmpty(parsed.Url) || !string.IsNullOrEmpty(parsed.Image) || !string.IsNullOrEmpty(parsed.GetClientName()))
+                        {
+                            store.SetClientMetadata(parsed.ClientPubkey, new Nip46ClientMetadata(parsed.GetClientName(), parsed.Url, parsed.Image));
+                        }
+                        if (!string.IsNullOrEmpty(parsed.Perms))
+                        {
+                            store.SetPermissions(parsed.ClientPubkey, parsed.Perms);
+                        }
                     }
                     catch { }
                 }

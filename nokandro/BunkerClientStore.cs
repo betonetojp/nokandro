@@ -62,6 +62,45 @@ namespace nokandro
             return null;
         }
 
+        /// <summary>Removes a nostrconnect:// client URI (and optional legacy name mapping) from SharedPreferences.</summary>
+        public static void RemovePersistedNostrConnectClient(Context context, string clientPubkey)
+        {
+            if (string.IsNullOrWhiteSpace(clientPubkey)) return;
+            try
+            {
+                var norm = Normalize(clientPubkey);
+                var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
+                var edit = prefs?.Edit();
+                if (prefs == null || edit == null) return;
+
+                var existing = prefs.GetString(KeyNostrConnectClients, "") ?? "";
+                if (!string.IsNullOrEmpty(existing))
+                {
+                    var list = new List<string>(existing.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+                    var removedCount = list.RemoveAll(u =>
+                        NostrConnectUri.TryParse(u, out var p) && p != null && Normalize(p.ClientPubkey) == norm);
+                    if (removedCount > 0)
+                        edit.PutString(KeyNostrConnectClients, string.Join('\n', list));
+                }
+
+                var rawNames = prefs.GetString(SettingsRepository.PREF_NC_NAMES, "") ?? "";
+                if (!string.IsNullOrEmpty(rawNames))
+                {
+                    var nameLines = new List<string>(rawNames.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+                    var removedNames = nameLines.RemoveAll(line =>
+                    {
+                        var eq = line.IndexOf('=');
+                        return eq > 0 && string.Equals(line[..eq].Trim(), norm, StringComparison.OrdinalIgnoreCase);
+                    });
+                    if (removedNames > 0)
+                        edit.PutString(SettingsRepository.PREF_NC_NAMES, string.Join('\n', nameLines));
+                }
+
+                edit.Apply();
+            }
+            catch { }
+        }
+
         /// <summary>Authorized bunker:// clients only (excludes nostrconnect://).</summary>
         public IReadOnlyCollection<string> GetBunkerAuthorized(Context context)
         {

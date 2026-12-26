@@ -3,6 +3,8 @@ using System.Text.Json;
 
 namespace nokandro
 {
+    internal sealed class Nip46IgnoreRequestException(string message) : Exception(message);
+
     internal sealed class Nip46Handler
     {
         private readonly byte[] _userPrivKey;
@@ -11,6 +13,7 @@ namespace nokandro
         private readonly string _transportPubkeyHex;
         private readonly string[] _relays;
         private volatile string[]? _preferredRelays;
+        private readonly Func<string[]?>? _getSwitchRelays;
         private readonly HashSet<string> _connectedClients = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Nip46Permissions?> _clientPermissions = new(StringComparer.OrdinalIgnoreCase);
         private readonly Func<string, int, string, CancellationToken, Task<(bool approved, string? reason)>>? _approveSignEventAsync;
@@ -22,7 +25,8 @@ namespace nokandro
             IEnumerable<string>? preferredRelays = null,
             Func<string, int, string, CancellationToken, Task<(bool approved, string? reason)>>? approveSignEventAsync = null,
             byte[]? transportPrivKey = null,
-            string? transportPubkeyHex = null)
+            string? transportPubkeyHex = null,
+            Func<string[]?>? getSwitchRelays = null)
         {
             _userPrivKey = privKey;
             _userPubkeyHex = signerPubkeyHex.ToLowerInvariant();
@@ -41,6 +45,7 @@ namespace nokandro
             _relays = relays.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToArray();
             _preferredRelays = preferredRelays?.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToArray();
             _approveSignEventAsync = approveSignEventAsync;
+            _getSwitchRelays = getSwitchRelays;
         }
 
         public void UpdatePreferredRelays(IEnumerable<string>? preferredRelays)
@@ -66,7 +71,7 @@ namespace nokandro
 
         public event Action<string, string>? OnActivity;
 
-        public async Task<(bool sent, string method, bool ok, string? error)> ProcessRequestAsync(
+        public async Task<(bool sent, string method, bool ok, string? error, bool ignored)> ProcessRequestAsync(
             string senderPubkey,
             string encryptedContent,
             Func<string, CancellationToken, Task<bool>> sendEventAsync,
@@ -84,7 +89,7 @@ namespace nokandro
             var method = reqRoot.TryGetProperty("method", out var methodEl) ? methodEl.GetString() ?? "" : "";
             var paramsArr = reqRoot.TryGetProperty("params", out var pEl) && pEl.ValueKind == JsonValueKind.Array ? pEl : default;
 
-            if (method is not "connect" and not "ping" and not "get_public_key" and not "describe" and not "switch_relays" and not "get_relays" && !_connectedClients.Contains(senderPubkey))
+            if (method != "connect" && !_connectedClients.Contains(senderPubkey))
                 throw new UnauthorizedAccessException("client not connected");
 
             string result;
@@ -104,11 +109,16 @@ namespace nokandro
                     "nip44_decrypt" => HandleNip44Decrypt(senderPubkey, paramsArr),
                     "describe" => HandleDescribe(),
                     "get_relays" => HandleGetRelays(),
-                    "disconnect" or "logout" => HandleDisconnect(senderPubkey),
+                    "disconnect" => HandleDisconnect(senderPubkey),
+                    "logout" => HandleLogout(senderPubkey),
                     "switch_relays" => HandleSwitchRelays(),
                     "ping" => "pong",
                     _ => throw new NotSupportedException($"Unknown method: {method}")
                 };
+            }
+            catch (Nip46IgnoreRequestException ex)
+            {
+                return (false, method, false, ex.Message, true);
             }
             catch (Exception ex)
             {
@@ -116,7 +126,7 @@ namespace nokandro
                 error = ex.Message;
             }
 
-            if (string.IsNullOrEmpty(error) && method != "ping")
+            if (string.IsNullOrEmpty(error) && method is not "ping" and not "logout" and not "disconnect")
             {
                 try
                 {
@@ -145,7 +155,7 @@ namespace nokandro
                 : NostrCrypto.EncryptNip44(responseJson, senderPubkey, _transportPrivKey);
             var signedEvent = Nip46Json.BuildSignedKind24133(_transportPubkeyHex, senderPubkey, encrypted, _transportPrivKey);
             var sent = await sendEventAsync($"[\"EVENT\",{signedEvent}]", ct);
-            return (sent, method, string.IsNullOrEmpty(error), string.IsNullOrEmpty(error) ? null : error);
+            return (sent, method, string.IsNullOrEmpty(error), string.IsNullOrEmpty(error) ? null : error, false);
         }
 
         public string BuildConnectResponseForClient(string requestId, string connectResult, string clientPubkey)
@@ -156,7 +166,7 @@ namespace nokandro
         }
 
         private static string HandleDescribe() =>
-            "[\"describe\",\"get_public_key\",\"sign_event\",\"connect\",\"disconnect\",\"nip04_encrypt\",\"nip04_decrypt\",\"nip44_encrypt\",\"nip44_decrypt\",\"ping\",\"get_relays\",\"switch_relays\"]";
+            "[\"describe\",\"get_public_key\",\"sign_event\",\"connect\",\"disconnect\",\"logout\",\"nip04_encrypt\",\"nip04_decrypt\",\"nip44_encrypt\",\"nip44_decrypt\",\"ping\",\"get_relays\",\"switch_relays\"]";
 
         private string HandleGetRelays()
         {
@@ -171,8 +181,21 @@ namespace nokandro
             return "ack";
         }
 
+        private string HandleLogout(string senderPubkey)
+        {
+            DisconnectClient(senderPubkey);
+            return "ack";
+        }
+
         private string HandleConnect(string senderPubkey, JsonElement paramsArr)
         {
+            if (paramsArr.ValueKind != JsonValueKind.Array
+                || paramsArr.GetArrayLength() < 1
+                || paramsArr[0].ValueKind != JsonValueKind.String
+                || !string.Equals(paramsArr[0].GetString()?.Trim(), _transportPubkeyHex, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new UnauthorizedAccessException("invalid remote-signer-pubkey");
+            }
             ApplyPermissions(senderPubkey, Nip46Permissions.FromConnectParams(paramsArr));
             _connectedClients.Add(senderPubkey);
             return "ack";
@@ -180,10 +203,32 @@ namespace nokandro
 
         private string HandleSwitchRelays()
         {
-            var targets = (_preferredRelays != null && _preferredRelays.Length > 0) ? _preferredRelays : _relays;
-            if (targets.Length == 0) return "null";
+            string[]? targets;
+            if (_getSwitchRelays != null)
+            {
+                targets = _getSwitchRelays();
+            }
+            else
+            {
+                targets = (_preferredRelays != null && _preferredRelays.Length > 0 && !AreRelaySetsEqual(_preferredRelays, _relays))
+                    ? _preferredRelays
+                    : null;
+            }
+
+            if (targets == null || targets.Length == 0) return "null";
             var items = string.Join(",", targets.Select(r => Nip46Json.EscapeJsonString(r)));
             return $"[{items}]";
+        }
+
+        internal static bool AreRelaySetsEqual(IEnumerable<string>? a, IEnumerable<string>? b)
+        {
+            var setA = new HashSet<string>(
+                (a ?? []).Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim().TrimEnd('/')),
+                StringComparer.OrdinalIgnoreCase);
+            var setB = new HashSet<string>(
+                (b ?? []).Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim().TrimEnd('/')),
+                StringComparer.OrdinalIgnoreCase);
+            return setA.SetEquals(setB);
         }
 
         private async Task<string> HandleSignEventAsync(string senderPubkey, JsonElement paramsArr, CancellationToken ct)

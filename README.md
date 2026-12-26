@@ -107,7 +107,7 @@ The Signer tab provides remote signing capabilities for both NIP-46 (Bunker / no
 - **Switch relays (comma separated)**: Configures preferred relays to return when the client calls `switch_relays` upon finishing a `nostrconnect://` handshake (default: `wss://ephemeral.snowflare.cc/, wss://relay.nip46.com/, wss://nrs.primal.net/`). Once the client transitions to the switched relays, nokandro automatically disconnects from legacy relays from the initial URI (such as dead/unreachable relays) and persists the negotiated relays per client so editing Switch relays later applies only to new/unswitched connections without breaking existing sessions. Managed independently from Bunker relay to prevent local/private relay conflicts with HTTPS web apps and ensure reliable session persistence across page reloads.
 - The URI must include at least one `relay` and a `secret` (NIP-46). The signer returns the `secret` in the connect response `result` field for the client to validate.
 
-**Supported NIP-46 methods**: `connect`, `get_public_key`, `sign_event`, `nip04_encrypt`, `nip04_decrypt`, `nip44_encrypt`, `nip44_decrypt`, `switch_relays`, `ping`.
+**Supported NIP-46 methods**: `connect`, `get_public_key`, `sign_event`, `nip04_encrypt`, `nip04_decrypt`, `nip44_encrypt`, `nip44_decrypt`, `switch_relays`, `logout`, `ping`.
 
 **Supported NIP-55 methods**: `get_public_key`, `sign_event`, `nip04_encrypt`, `nip04_decrypt`, `nip44_encrypt`, `nip44_decrypt`, `decrypt_zap_event` (via `nostrsigner:` and content providers).
 
@@ -128,8 +128,9 @@ Saved permissions (both granted and rejected choices when "Remember my choice" i
 Displays remembered permissions granted to websites inside the built-in NIP-07 browser, grouped by origin, allowing you to inspect or revoke saved approvals at any time.
 
 [Note]: Enter your `nsec` in the Main tab before using the Bunker or nostrconnect features.
-- `bunker://`: New clients are auto-authorized when they present the current bunker URI secret; after pairing, the secret rotates (one new client per URI snapshot). Previously paired clients reconnect without the secret. **Remove** also rotates the secret. **Reset Secret** clears all pairings and requires a new URI for everyone.
-- `nostrconnect://`: The client must send the correct `secret` in `connect`; invalid secrets are rejected. The signer returns the URI `secret` in the connect response `result` for the client to validate.
+- `bunker://`: New clients are auto-authorized when they present the current bunker URI secret; after pairing, the secret rotates (one new client per URI snapshot). Invalid or expired secrets are ignored without responding per NIP-46. Previously paired clients reconnect without the secret (permissions cannot be escalated silently). **Remove** also rotates the secret. **Reset Secret** clears all pairings and requires a new URI for everyone.
+- `nostrconnect://`: The client must send the correct `secret` in `connect`; invalid secrets are ignored per NIP-46. The signer returns the URI `secret` in the connect response `result` for the client to validate.
+- Sending `logout` replies with `"ack"` and automatically removes the client's pairing/session from nokandro (both `bunker://` and `nostrconnect://`).
 
 For detailed documentation on the remote signer feature, see [BUNKER.md](BUNKER.md) and the [nokakoi × nokandro NIP-46 Integration Guide (JA)](https://nokakoi.com/docs/nip46-guide.html).
 
@@ -310,7 +311,7 @@ Signer タブは NIP-46 リモート署名および NIP-55 外部署名機能を
 - **Switch relays（切り替え先リレー設定）**: クライアントが接続完了後に `switch_relays` を呼び出した際にサイナー側から推奨リレーとして返すリレーを設定できます（カンマ区切りで複数指定可能、デフォルト: `wss://ephemeral.snowflare.cc/, wss://relay.nip46.com/, wss://nrs.primal.net/`）。クライアントが切り替え先リレーへ移行した後は、元の `nostrconnect://` URI に含まれていた旧リレー（死にリレー等）を自動切断し、切り替え先リレーをクライアント単位で永続化します（後から Switch relays を変更しても既存の切替済みセッションは維持され、新規・未切替セッションにのみ適用されます）。Bunker 通信用リレーとは独立して管理されるため、Bunker にローカルリレーを設定していても外部 Web アプリのブラウザ制約（HTTPS からの平文 ws 遮断など）による通信障害を防ぎ、ページリロード時にも確実にセッションが復元されます。
 - NIP-46に従い、URIには少なくとも1つ以上の `relay` と `secret` パラメータが必須です。
 
-**対応 NIP-46 メソッド**: `connect`, `get_public_key`, `sign_event`, `nip04_encrypt`, `nip04_decrypt`, `nip44_encrypt`, `nip44_decrypt`, `switch_relays`, `ping`
+**対応 NIP-46 メソッド**: `connect`, `get_public_key`, `sign_event`, `nip04_encrypt`, `nip04_decrypt`, `nip44_encrypt`, `nip44_decrypt`, `switch_relays`, `logout`, `ping`
 
 **対応 NIP-55 メソッド**: `get_public_key`, `sign_event`, `nip04_encrypt`, `nip04_decrypt`, `nip44_encrypt`, `nip44_decrypt`, `decrypt_zap_event`（`nostrsigner:` および ContentProvider 経由）
 
@@ -331,8 +332,9 @@ Signer タブは NIP-46 リモート署名および NIP-55 外部署名機能を
 NIP-07 内蔵ブラウザで各サイトに許可・保存した権限をオリジン単位で一覧表示し、いつでも確認・削除できます。
 
 [注意]: Bunker や nostrconnect を使用するには Main タブで `nsec` を入力してください。
-- bunker:// は新規接続時に現在の URI の secret が必要です。ペア成功後に secret がローテします（同じ URI を別の新規 pubkey に使い回せません）。既知クライアントは secret なしで再接続。**Remove** でもローテ。**Reset Secret** で全ペア削除＋新 URI。
-- nostrconnect:// は接続応答の `result` に URI の `secret` を返します。クライアントが検証します。
+- bunker:// は新規接続時に現在の URI の secret が必要です。ペア成功後に secret がローテします（同じ URI を別の新規 pubkey に使い回せません）。不正／期限切れの secret での接続は NIP-46 に従い応答せず無視します。既知クライアントは secret なしで再接続できます（再接続時の無断権限昇格は不可）。**Remove** でもローテ。**Reset Secret** で全ペア削除＋新 URI。
+- nostrconnect:// は接続応答の `result` に URI の `secret` を返します。クライアントが検証します。不正な secret での `connect` は NIP-46 に従い無視します。
+- クライアントから `logout` を受信すると、`"ack"` を返却したうえで nokandro 側のペア情報／セッション（`bunker://`・`nostrconnect://` とも）を自動削除します。
 
 リモート署名機能の詳細なドキュメントは [BUNKER.md](BUNKER.md) および [nokakoi × nokandro NIP-46 連携ガイド](https://nokakoi.com/docs/nip46-guide.html) を参照してください。
 

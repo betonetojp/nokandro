@@ -353,6 +353,10 @@ namespace nokandro
                         {
                             try { store.SetRelaysSwitched(pk, true, relays); } catch { }
                         };
+                        session.OnClientLoggedOut += pk =>
+                        {
+                            try { HandleClientLoggedOutFromNostrConnect(pk); } catch { }
+                        };
                         session.OnLog += msg =>
                         {
                             AddNcLog(connectUri.ClientPubkey, msg);
@@ -493,6 +497,10 @@ namespace nokandro
                 session.OnRelaysSwitched += (pk, relays) =>
                 {
                     try { store.SetRelaysSwitched(pk, true, relays); } catch { }
+                };
+                session.OnClientLoggedOut += pk =>
+                {
+                    try { HandleClientLoggedOutFromNostrConnect(pk); } catch { }
                 };
                 session.OnClientPaired += (pk, permsStr) =>
                 {
@@ -852,8 +860,29 @@ namespace nokandro
                 else if (!string.IsNullOrEmpty(perms))
                     store.SetPermissions(pk, perms);
                 BroadcastBunkerClientsChanged();
-            }
+            },
+            OnClientLoggedOut = HandleClientLoggedOutFromBunker
         };
+
+        private void HandleClientLoggedOutFromBunker(string clientPubkey)
+        {
+            if (string.IsNullOrEmpty(clientPubkey)) return;
+            AppLog.D(TAG, $"Bunker client logged out: {clientPubkey[..Math.Min(12, clientPubkey.Length)]}...");
+            try { new BunkerClientStore(this).Revoke(clientPubkey); } catch { }
+            BroadcastBunkerClientsChanged();
+        }
+
+        private void HandleClientLoggedOutFromNostrConnect(string clientPubkey)
+        {
+            if (string.IsNullOrEmpty(clientPubkey)) return;
+            AppLog.D(TAG, $"NostrConnect client logged out: {clientPubkey[..Math.Min(12, clientPubkey.Length)]}...");
+            AddNcLog(clientPubkey, "Client logged out (removed)");
+            BunkerClientStore.RemovePersistedNostrConnectClient(this, clientPubkey);
+            try { new BunkerClientStore(this).Revoke(clientPubkey); } catch { }
+            try { _bunker?.RemoveAuthorizedClient(clientPubkey); } catch { }
+            RemoveNostrConnectSession(clientPubkey);
+            BroadcastBunkerClientsChanged();
+        }
 
         private void HandleRevokeBunkerClient(string clientPubkey)
         {

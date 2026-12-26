@@ -39,10 +39,15 @@ namespace nokandro
 
         // --- Encryption (NIP-44 v2) ---
 
+        public const int Nip44MaxPlaintextBytes = 65535;
+        private const int Nip44MinPayloadBytes = 99;
+        private const int Nip44MaxPayloadBytes = 65603;
+
         public static string EncryptNip44(string plaintext, string pubkeyHex, byte[] privKey)
         {
             var plaintextBytes = Encoding.UTF8.GetBytes(plaintext);
-            if (plaintextBytes.Length == 0) throw new ArgumentException("Plaintext cannot be empty");
+            if (plaintextBytes.Length == 0 || plaintextBytes.Length > Nip44MaxPlaintextBytes)
+                throw new ArgumentException($"Plaintext length must be between 1 and {Nip44MaxPlaintextBytes} bytes");
 
             var sharedSecret = GetSharedSecret(HexStringToBytes(pubkeyHex), privKey);
             if (sharedSecret == null) throw new InvalidOperationException("Failed to compute shared secret");
@@ -147,7 +152,7 @@ namespace nokandro
             try
             {
                 var payload = Convert.FromBase64String(content);
-                if (payload.Length < 66) return null;
+                if (payload.Length < Nip44MinPayloadBytes || payload.Length > Nip44MaxPayloadBytes) return null;
                 if (payload[0] != 0x02) return null;
 
                 var nonce = payload.AsSpan(1, 32);
@@ -312,6 +317,52 @@ namespace nokandro
             signature.WriteToSpan(sigBytes);
             return sigBytes;
         }
+
+        public static bool VerifyBip340(byte[] messageHash, byte[] signatureBytes, byte[] pubkeyXBytes)
+        {
+            if (messageHash == null || messageHash.Length != 32) return false;
+            if (signatureBytes == null || signatureBytes.Length != 64) return false;
+            if (pubkeyXBytes == null || pubkeyXBytes.Length != 32) return false;
+
+            try
+            {
+                if (!ECXOnlyPubKey.TryCreate(pubkeyXBytes, SecpContext, out var pubkey) || pubkey == null)
+                    return false;
+                if (!SecpSchnorrSignature.TryCreate(signatureBytes, out var sig) || sig == null)
+                    return false;
+                return pubkey.SigVerifyBIP340(sig, messageHash);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool TryHexToBytes(string? hex, int expectedByteLength, out byte[] bytes)
+        {
+            bytes = [];
+            if (string.IsNullOrEmpty(hex) || hex.Length != expectedByteLength * 2)
+                return false;
+
+            var result = new byte[expectedByteLength];
+            for (int i = 0; i < expectedByteLength; i++)
+            {
+                int hi = HexVal(hex[i * 2]);
+                int lo = HexVal(hex[i * 2 + 1]);
+                if (hi < 0 || lo < 0) return false;
+                result[i] = (byte)((hi << 4) | lo);
+            }
+            bytes = result;
+            return true;
+        }
+
+        private static int HexVal(char c) => c switch
+        {
+            >= '0' and <= '9' => c - '0',
+            >= 'a' and <= 'f' => c - 'a' + 10,
+            >= 'A' and <= 'F' => c - 'A' + 10,
+            _ => -1
+        };
 
         private static byte[] HexStringToBytes(string hex)
         {

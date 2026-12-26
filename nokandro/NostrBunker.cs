@@ -44,6 +44,8 @@ namespace nokandro
         public event Action<string>? OnClientAuthorized;
         /// <summary>Known client reconnected.</summary>
         public event Action<string>? OnClientReconnected;
+        /// <summary>Client logged out via NIP-46 logout method.</summary>
+        public event Action<string>? OnClientLoggedOut;
         /// <summary>Client activity performed (pubkey, method summary).</summary>
         public event Action<string, string>? OnActivity;
 
@@ -372,6 +374,12 @@ namespace nokandro
                 return;
             }
 
+            if (!Nip46Json.VerifyEventSignature(ev))
+            {
+                Log($"Ignored NIP-46 event with invalid id/sig from {senderPubkey[..Math.Min(12, senderPubkey.Length)]}...");
+                return;
+            }
+
             if (ev.TryGetProperty("id", out var evIdEl))
             {
                 var evId = evIdEl.GetString();
@@ -385,20 +393,50 @@ namespace nokandro
 
             try
             {
-                var (sent, method, ok, err) = await targetHandler.ProcessRequestAsync(
+                var (sent, method, ok, err, ignored) = await targetHandler.ProcessRequestAsync(
                     senderPubkey,
                     encryptedContent,
                     SendTextAsync,
                     ct,
                     connectHandler);
 
+                if (ignored)
+                {
+                    Log($"{method} → ignored ({err})");
+                    return;
+                }
+
                 Log($"{method} → {(ok ? "OK" : "ERR: " + err)}");
                 if (!sent) Log($"Failed to send {method} response (WebSocket not open)");
+
+                if (ok && method == "logout")
+                {
+                    HandleClientLoggedOut(senderPubkey);
+                }
             }
             catch (Exception ex)
             {
                 Log($"NIP-46 request failed: {ex.Message}");
             }
+        }
+
+        private void HandleClientLoggedOut(string pubkey)
+        {
+            if (string.IsNullOrEmpty(pubkey)) return;
+            bool wasKnown;
+            lock (_authLock)
+            {
+                wasKnown = _authorizedClients.Remove(pubkey);
+                if (_legacyAuthorizedClients.Remove(pubkey))
+                    wasKnown = true;
+            }
+            _handler.DisconnectClient(pubkey);
+            _legacyHandler?.DisconnectClient(pubkey);
+            if (wasKnown)
+                _connectedCount = Math.Max(0, _connectedCount - 1);
+            Log($"Client logged out (removed): {pubkey[..Math.Min(12, pubkey.Length)]}...");
+            _options?.OnClientLoggedOut?.Invoke(pubkey);
+            OnClientLoggedOut?.Invoke(pubkey);
         }
 
         private static bool EventTargetsPubkey(JsonElement ev, string pubkeyHex)
@@ -431,19 +469,16 @@ namespace nokandro
         private string HandleLegacyConnect(string senderPubkey, JsonElement paramsArr)
         {
             if (!IsKnownLegacyClient(senderPubkey))
-                throw new UnauthorizedAccessException("client not connected");
+                throw new Nip46IgnoreRequestException("unknown legacy client");
+
+            if (!ParamsHasExpectedSignerPubkey(paramsArr, _userPubkeyHex))
+                throw new UnauthorizedAccessException("invalid remote-signer-pubkey");
 
             Log($"Legacy client reconnecting: {senderPubkey[..Math.Min(12, senderPubkey.Length)]}...");
 
-            var permsStr = Nip46Permissions.ExtractPermsString(paramsArr);
-            var connectPerms = Nip46Permissions.Parse(permsStr);
+            // Preserve stored permissions on reconnect; do not allow silent permission escalation.
             var storedPerms = _options?.GetPermissions?.Invoke(senderPubkey);
-            var perms = connectPerms ?? storedPerms;
-            if (connectPerms != null)
-            {
-                _options?.SavePermissions?.Invoke(senderPubkey, permsStr);
-            }
-            _legacyHandler?.SetPermissions(senderPubkey, perms ?? storedPerms);
+            _legacyHandler?.SetPermissions(senderPubkey, storedPerms);
 
             var clientMeta = Nip46ClientMetadata.FromConnectParams(paramsArr);
             if (clientMeta != null)
@@ -455,7 +490,7 @@ namespace nokandro
                 _connectedCount++;
             _legacyHandler?.MarkConnected(senderPubkey);
 
-            _options?.OnClientPaired?.Invoke(senderPubkey, permsStr, false);
+            _options?.OnClientPaired?.Invoke(senderPubkey, null, false);
             OnClientReconnected?.Invoke(senderPubkey);
 
             Log($"Legacy client connected: {senderPubkey[..Math.Min(12, senderPubkey.Length)]}... (total: {_connectedCount})");
@@ -466,10 +501,17 @@ namespace nokandro
         {
             var isNew = !IsKnownClient(senderPubkey);
 
+            if (!ParamsHasExpectedSignerPubkey(paramsArr, _transportPubkeyHex))
+            {
+                if (isNew)
+                    throw new Nip46IgnoreRequestException("remote-signer-pubkey mismatch");
+                throw new UnauthorizedAccessException("invalid remote-signer-pubkey");
+            }
+
             if (isNew)
             {
-                if (!ParamsContainSecret(paramsArr, _secret))
-                    throw new UnauthorizedAccessException("invalid secret");
+                if (!ParamsHasSecretAtPosition1(paramsArr, _secret))
+                    throw new Nip46IgnoreRequestException("invalid or expired secret");
                 Log($"New client auto-authorized: {senderPubkey[..12]}...");
             }
             else
@@ -477,15 +519,23 @@ namespace nokandro
                 Log($"Known client reconnecting: {senderPubkey[..12]}... (secret check skipped)");
             }
 
-            var permsStr = Nip46Permissions.ExtractPermsString(paramsArr);
-            var connectPerms = Nip46Permissions.Parse(permsStr);
-            var storedPerms = _options?.GetPermissions?.Invoke(senderPubkey);
-            var perms = connectPerms ?? storedPerms;
-            if (connectPerms != null)
+            string? permsStrForNew = null;
+            if (isNew)
             {
-                _options?.SavePermissions?.Invoke(senderPubkey, permsStr);
+                permsStrForNew = Nip46Permissions.ExtractPermsString(paramsArr);
+                var connectPerms = Nip46Permissions.Parse(permsStrForNew);
+                if (connectPerms != null)
+                {
+                    _options?.SavePermissions?.Invoke(senderPubkey, permsStrForNew);
+                }
+                _handler.SetPermissions(senderPubkey, connectPerms);
             }
-            _handler.SetPermissions(senderPubkey, perms ?? storedPerms);
+            else
+            {
+                // Preserve stored permissions on reconnect; do not allow silent permission escalation.
+                var storedPerms = _options?.GetPermissions?.Invoke(senderPubkey);
+                _handler.SetPermissions(senderPubkey, storedPerms);
+            }
 
             var clientMeta = Nip46ClientMetadata.FromConnectParams(paramsArr);
             if (clientMeta != null)
@@ -501,12 +551,12 @@ namespace nokandro
             if (isNew)
             {
                 Log($"New client paired: {senderPubkey[..12]}...");
-                _options?.OnClientPaired?.Invoke(senderPubkey, permsStr, true);
+                _options?.OnClientPaired?.Invoke(senderPubkey, permsStrForNew, true);
                 OnClientAuthorized?.Invoke(senderPubkey);
             }
             else
             {
-                _options?.OnClientPaired?.Invoke(senderPubkey, permsStr, false);
+                _options?.OnClientPaired?.Invoke(senderPubkey, null, false);
                 OnClientReconnected?.Invoke(senderPubkey);
             }
 
@@ -523,15 +573,24 @@ namespace nokandro
             return _options?.IsAuthorized?.Invoke(senderPubkey) == true;
         }
 
-        private static bool ParamsContainSecret(JsonElement paramsArr, string secret)
+        private static bool ParamsHasExpectedSignerPubkey(JsonElement paramsArr, string expectedPubkeyHex)
         {
-            if (paramsArr.ValueKind != JsonValueKind.Array) return false;
-            foreach (var el in paramsArr.EnumerateArray())
-            {
-                if (el.ValueKind == JsonValueKind.String && el.GetString() == secret)
-                    return true;
-            }
-            return false;
+            if (paramsArr.ValueKind != JsonValueKind.Array || paramsArr.GetArrayLength() < 1)
+                return false;
+            var el = paramsArr[0];
+            if (el.ValueKind != JsonValueKind.String) return false;
+            var provided = el.GetString()?.Trim();
+            return !string.IsNullOrEmpty(provided)
+                && string.Equals(provided, expectedPubkeyHex, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool ParamsHasSecretAtPosition1(JsonElement paramsArr, string secret)
+        {
+            if (paramsArr.ValueKind != JsonValueKind.Array || paramsArr.GetArrayLength() < 2)
+                return false;
+            var el = paramsArr[1];
+            return el.ValueKind == JsonValueKind.String
+                && string.Equals(el.GetString(), secret, StringComparison.Ordinal);
         }
 
         private async Task<bool> SendTextAsync(string text, CancellationToken ct)

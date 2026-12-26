@@ -104,6 +104,32 @@ namespace nokandro
                 if (relays.Count == 0 || string.IsNullOrEmpty(secret))
                     return false;
 
+                if (!string.IsNullOrWhiteSpace(metadata))
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(metadata);
+                        if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                        {
+                            var root = doc.RootElement;
+                            if (string.IsNullOrEmpty(name))
+                                name = TryGetJsonString(root, "name");
+                            if (string.IsNullOrEmpty(url))
+                                url = TryGetJsonString(root, "url");
+                            if (string.IsNullOrEmpty(image))
+                            {
+                                image = TryGetJsonString(root, "image")
+                                    ?? TryGetJsonString(root, "icon")
+                                    ?? TryGetJsonString(root, "picture")
+                                    ?? TryGetJsonString(root, "logo");
+                            }
+                            if (string.IsNullOrEmpty(perms))
+                                perms = TryGetJsonString(root, "perms");
+                        }
+                    }
+                    catch { }
+                }
+
                 result = new NostrConnectUri(clientPubkey, [.. relays], secret, metadata, name, url, image, perms, uri);
                 return true;
             }
@@ -113,23 +139,17 @@ namespace nokandro
             }
         }
 
-        public string? GetClientName()
+        private static string? TryGetJsonString(JsonElement obj, string propName)
         {
-            if (!string.IsNullOrEmpty(Metadata))
+            if (obj.TryGetProperty(propName, out var el) && el.ValueKind == JsonValueKind.String)
             {
-                try
-                {
-                    using var doc = JsonDocument.Parse(Metadata);
-                    if (doc.RootElement.TryGetProperty("name", out var n))
-                    {
-                        var s = n.GetString();
-                        if (!string.IsNullOrEmpty(s)) return s;
-                    }
-                }
-                catch { }
+                var s = el.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(s)) return s;
             }
-            return Name;
+            return null;
         }
+
+        public string? GetClientName() => Name;
     }
 
     /// <summary>
@@ -171,6 +191,8 @@ namespace nokandro
         public event Action<string, string>? OnActivity;
         /// <summary>Fired when legacy URI relays have been dropped after switch_relays (clientPubkey, switchedRelays).</summary>
         public event Action<string, string[]>? OnRelaysSwitched;
+        /// <summary>Fired after responding "ack" to a NIP-46 logout request from the client.</summary>
+        public event Action<string>? OnClientLoggedOut;
 
         /// <summary>
         /// Updates the preferred switch_relays list for sessions that have not yet switched,
@@ -238,7 +260,8 @@ namespace nokandro
                 _switchRelays,
                 approveSignEventAsync,
                 transportPrivKey: _transportPrivKey,
-                transportPubkeyHex: _transportPubkeyHex);
+                transportPubkeyHex: _transportPubkeyHex,
+                getSwitchRelays: GetEffectiveSwitchRelaysForClient);
             _handler.OnActivity += (pk, summary) => OnActivity?.Invoke(pk, summary);
             var perms = initialPerms ?? Nip46Permissions.Parse(_connectUri.Perms);
             if (preAuthenticated)
@@ -422,6 +445,12 @@ namespace nokandro
             if (string.IsNullOrEmpty(senderPubkey)) return;
             if (!string.Equals(senderPubkey, _connectUri.ClientPubkey, StringComparison.OrdinalIgnoreCase)) return;
 
+            if (!Nip46Json.VerifyEventSignature(ev))
+            {
+                Log($"Ignored NIP-46 event with invalid id/sig from {senderPubkey[..Math.Min(12, senderPubkey.Length)]}...");
+                return;
+            }
+
             if (ev.TryGetProperty("id", out var evIdEl))
             {
                 var evId = evIdEl.GetString();
@@ -435,19 +464,39 @@ namespace nokandro
 
             try
             {
-                var (sent, method, ok, err) = await _handler.ProcessRequestAsync(
+                var shouldSwitchRelays = GetEffectiveSwitchRelaysForClient() != null;
+                var (sent, method, ok, err, ignored) = await _handler.ProcessRequestAsync(
                     senderPubkey,
                     encryptedContent,
                     BroadcastTextAsync,
                     ct,
                     HandleConnect);
 
+                if (ignored)
+                {
+                    Log($"{method} → ignored ({err})");
+                    return;
+                }
+
                 Log($"{method} → {(ok ? "OK" : "ERR: " + err)}");
                 if (!sent) Log($"Failed to send {method} response");
 
+                if (ok && method == "logout")
+                {
+                    _clientAuthenticated = false;
+                    Log("Client logged out; scheduling session removal");
+                    var loggedOutPk = senderPubkey;
+                    _ = Task.Run(async () =>
+                    {
+                        try { await Task.Delay(150).ConfigureAwait(false); } catch { }
+                        try { OnClientLoggedOut?.Invoke(loggedOutPk); } catch { }
+                    });
+                    return;
+                }
+
                 if (ok && _switchRelays != null && _switchRelays.Length > 0)
                 {
-                    if (method == "switch_relays")
+                    if (method == "switch_relays" && shouldSwitchRelays)
                     {
                         _switchRelaysRequested = true;
                         if (!_relaysSwitched && Interlocked.Exchange(ref _legacyDropScheduled, 1) == 0)
@@ -545,8 +594,29 @@ namespace nokandro
             OnRelaysSwitched?.Invoke(_connectUri.ClientPubkey, _switchRelays ?? []);
         }
 
+        private string[]? GetEffectiveSwitchRelaysForClient()
+        {
+            if (_relaysSwitched) return null;
+            var targets = _switchRelays;
+            if (targets == null || targets.Length == 0) return null;
+            if (Nip46Handler.AreRelaySetsEqual(targets, _connectUri.Relays)) return null;
+            return targets;
+        }
+
         private string HandleConnect(string senderPubkey, JsonElement paramsArr)
         {
+            if (paramsArr.ValueKind == JsonValueKind.Array
+                && paramsArr.GetArrayLength() >= 1
+                && paramsArr[0].ValueKind == JsonValueKind.String)
+            {
+                var targetPk = paramsArr[0].GetString()?.Trim();
+                if (!string.IsNullOrEmpty(targetPk)
+                    && !string.Equals(targetPk, _transportPubkeyHex, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new UnauthorizedAccessException("invalid remote-signer-pubkey");
+                }
+            }
+
             if (!_clientAuthenticated
                 && !string.IsNullOrEmpty(_connectUri.Secret)
                 && paramsArr.ValueKind == JsonValueKind.Array
@@ -555,25 +625,26 @@ namespace nokandro
             {
                 var providedSecret = paramsArr[1].GetString();
                 if (!string.IsNullOrEmpty(providedSecret)
-                    && !providedSecret.Contains(',')
-                    && !providedSecret.StartsWith("sign_event", StringComparison.Ordinal)
-                    && !providedSecret.StartsWith("nip", StringComparison.Ordinal)
-                    && !string.Equals(providedSecret, senderPubkey, StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(providedSecret, _userPubkeyHex, StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(providedSecret, _transportPubkeyHex, StringComparison.OrdinalIgnoreCase)
                     && providedSecret != _connectUri.Secret)
                 {
-                    throw new UnauthorizedAccessException("invalid secret");
+                    throw new Nip46IgnoreRequestException("invalid secret");
                 }
             }
 
+            var wasAuthenticated = _clientAuthenticated;
             _clientAuthenticated = true;
             _handler.MarkConnected(senderPubkey);
-            var connectPerms = Nip46Permissions.FromConnectParams(paramsArr);
-            var perms = connectPerms ?? Nip46Permissions.Parse(_connectUri.Perms);
-            if (perms != null)
-                _handler.SetPermissions(senderPubkey, perms);
-            OnClientPaired?.Invoke(senderPubkey, Nip46Permissions.ExtractPermsString(paramsArr) ?? _connectUri.Perms);
+            if (!wasAuthenticated)
+            {
+                var uriPerms = Nip46Permissions.Parse(_connectUri.Perms);
+                var perms = uriPerms ?? Nip46Permissions.FromConnectParams(paramsArr);
+                if (perms != null)
+                    _handler.SetPermissions(senderPubkey, perms);
+                var effectivePermsStr = !string.IsNullOrEmpty(_connectUri.Perms)
+                    ? _connectUri.Perms
+                    : Nip46Permissions.ExtractPermsString(paramsArr);
+                OnClientPaired?.Invoke(senderPubkey, effectivePermsStr);
+            }
             Log($"Client connect accepted: {senderPubkey[..12]}...");
             return "ack";
         }

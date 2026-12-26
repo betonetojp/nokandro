@@ -25,22 +25,30 @@ namespace nokandro
                 var colon = part.IndexOf(':');
                 var method = colon >= 0 ? part[..colon] : part;
                 if (string.IsNullOrEmpty(method)) continue;
-                result._methods.Add(method);
                 if (method == "sign_event")
                 {
-                    if (colon >= 0 && int.TryParse(part[(colon + 1)..], out var kind))
+                    if (colon >= 0)
                     {
-                        if (!result._signEventKinds.TryGetValue("sign_event", out var kinds))
+                        if (int.TryParse(part[(colon + 1)..], out var kind) && kind >= 0)
                         {
-                            kinds = [];
-                            result._signEventKinds["sign_event"] = kinds;
+                            result._methods.Add(method);
+                            if (!result._signEventKinds.TryGetValue("sign_event", out var kinds))
+                            {
+                                kinds = [];
+                                result._signEventKinds["sign_event"] = kinds;
+                            }
+                            kinds.Add(kind);
                         }
-                        kinds.Add(kind);
                     }
-                    else if (colon < 0)
+                    else
                     {
+                        result._methods.Add(method);
                         result._signEventAllKinds = true;
                     }
+                }
+                else
+                {
+                    result._methods.Add(method);
                 }
             }
             return result._methods.Count > 0 ? result : null;
@@ -101,8 +109,10 @@ namespace nokandro
             if (!_methods.Contains(method))
                 throw new UnauthorizedAccessException($"permission denied: {method}");
 
-            if (method == "sign_event" && !_signEventAllKinds && _signEventKinds.TryGetValue("sign_event", out var kinds) && kinds.Count > 0)
+            if (method == "sign_event" && !_signEventAllKinds)
             {
+                if (!_signEventKinds.TryGetValue("sign_event", out var kinds) || kinds.Count == 0)
+                    throw new UnauthorizedAccessException("permission denied: sign_event");
                 if (paramsArr.ValueKind != JsonValueKind.Array || paramsArr.GetArrayLength() < 1)
                     throw new ArgumentException("Missing event parameter");
                 var eventParam = paramsArr[0];
