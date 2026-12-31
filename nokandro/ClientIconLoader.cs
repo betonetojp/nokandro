@@ -83,13 +83,19 @@ namespace nokandro
         /// </summary>
         public static List<string> ResolveIconCandidates(string? rawUri, string? clientName, string? clientImage = null, string? clientUrl = null)
         {
-            var (candidates, _) = ResolveCandidatesAndPages(rawUri, clientName, clientImage, clientUrl);
-            return candidates;
+            var (candidates, _, fallbackCandidates) = ResolveCandidatesAndPages(rawUri, clientName, clientImage, clientUrl);
+            return candidates.Concat(fallbackCandidates).ToList();
         }
 
-        private static (List<string> Candidates, List<string> PageUrls) ResolveCandidatesAndPages(string? rawUri, string? clientName, string? clientImage = null, string? clientUrl = null)
+        // Candidates are split in two: page-specific candidates (explicit image,
+        // subpath icons) are tried first, then icons discovered from the page
+        // HTML/manifest, and only then domain-root fallbacks. Trying the domain
+        // root first made every subpath app on a host (e.g. /games/diauro/ on
+        // nokakoi.com) inherit the host site's icon.
+        private static (List<string> Candidates, List<string> PageUrls, List<string> FallbackCandidates) ResolveCandidatesAndPages(string? rawUri, string? clientName, string? clientImage = null, string? clientUrl = null)
         {
             var candidates = new List<string>();
+            var fallbackCandidates = new List<string>();
             var targets = new List<string>();
 
             if (!string.IsNullOrEmpty(clientImage) && IsHttpUrl(clientImage))
@@ -154,20 +160,24 @@ namespace nokandro
             // Expand targets into candidate icon URLs (PWA apple-touch-icon, Google Favicon, and favicon.ico)
             foreach (var target in targets)
             {
-                AddTargetCandidates(candidates, pageUrls, pageSet, target);
+                AddTargetCandidates(candidates, fallbackCandidates, pageUrls, pageSet, target);
             }
 
             // Return unique candidate URLs
-            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var result = new List<string>();
-            foreach (var c in candidates)
+            static List<string> Unique(List<string> list)
             {
-                if (set.Add(c)) result.Add(c);
+                var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var result = new List<string>();
+                foreach (var c in list)
+                {
+                    if (set.Add(c)) result.Add(c);
+                }
+                return result;
             }
-            return (result, pageUrls);
+            return (Unique(candidates), pageUrls, Unique(fallbackCandidates));
         }
 
-        private static void AddTargetCandidates(List<string> candidates, List<string> pageUrls, HashSet<string> pageSet, string target)
+        private static void AddTargetCandidates(List<string> candidates, List<string> fallbackCandidates, List<string> pageUrls, HashSet<string> pageSet, string target)
         {
             if (string.IsNullOrWhiteSpace(target)) return;
 
@@ -189,10 +199,6 @@ namespace nokandro
                 var path = uri.AbsolutePath;
                 if (!string.IsNullOrEmpty(path) && path != "/")
                 {
-                    var originRoot = $"{scheme}://{host}{portPart}/";
-                    if (pageSet.Add(originRoot))
-                        pageUrls.Add(originRoot);
-
                     var baseDir = $"{scheme}://{host}{portPart}{path}";
                     if (!baseDir.EndsWith('/'))
                     {
@@ -211,14 +217,19 @@ namespace nokandro
 
                     candidates.Add($"{baseDir}apple-touch-icon.png");
                     candidates.Add($"{baseDir}apple-touch-icon-precomposed.png");
+                    candidates.Add($"{baseDir}icons/apple-touch-icon.png");
+                    candidates.Add($"{baseDir}icons/icon-512.png");
+                    candidates.Add($"{baseDir}icons/icon-192.png");
                     candidates.Add($"{baseDir}favicon.ico");
                 }
 
-                // Domain-root candidates
-                candidates.Add($"{scheme}://{host}{portPart}/apple-touch-icon.png");
-                candidates.Add($"{scheme}://{host}{portPart}/apple-touch-icon-precomposed.png");
-                candidates.Add($"https://www.google.com/s2/favicons?domain={host}&sz=128");
-                candidates.Add($"{scheme}://{host}{portPart}/favicon.ico");
+                // Domain-root candidates: primary when the target is the root
+                // itself, otherwise fallback after page-specific discovery
+                var rootCandidates = string.IsNullOrEmpty(path) || path == "/" ? candidates : fallbackCandidates;
+                rootCandidates.Add($"{scheme}://{host}{portPart}/apple-touch-icon.png");
+                rootCandidates.Add($"{scheme}://{host}{portPart}/apple-touch-icon-precomposed.png");
+                rootCandidates.Add($"https://www.google.com/s2/favicons?domain={host}&sz=128");
+                rootCandidates.Add($"{scheme}://{host}{portPart}/favicon.ico");
             }
             else
             {
@@ -293,15 +304,15 @@ namespace nokandro
         /// </summary>
         public static void LoadIcon(Context context, ImageView imageView, TextView fallbackAvatar, string? rawUri, string? clientName, string? clientImage = null, string? clientUrl = null)
         {
-            var (candidates, pageUrls) = ResolveCandidatesAndPages(rawUri, clientName, clientImage, clientUrl);
+            var (candidates, pageUrls, fallbackCandidates) = ResolveCandidatesAndPages(rawUri, clientName, clientImage, clientUrl);
             var cacheSeed = !string.IsNullOrEmpty(rawUri)
                 ? rawUri
                 : !string.IsNullOrEmpty(clientImage) || !string.IsNullOrEmpty(clientUrl)
                     ? $"{clientImage}|{clientUrl}|{clientName}"
                     : clientName ?? Guid.NewGuid().ToString();
             var cacheKey = ComputeHash(cacheSeed);
-            var originFallbackKey = string.IsNullOrEmpty(rawUri) && string.IsNullOrEmpty(clientImage)
-                ? BuildOriginCacheKey(clientUrl)
+            var pageFallbackKey = string.IsNullOrEmpty(rawUri) && string.IsNullOrEmpty(clientImage)
+                ? BuildPageCacheKey(clientUrl)
                 : null;
 
             imageView.Tag = cacheKey;
@@ -319,11 +330,11 @@ namespace nokandro
             imageView.Visibility = ViewStates.Gone;
             fallbackAvatar.Visibility = ViewStates.Visible;
 
-            if (candidates.Count == 0 && pageUrls.Count == 0 && string.IsNullOrEmpty(originFallbackKey)) return;
+            if (candidates.Count == 0 && pageUrls.Count == 0 && fallbackCandidates.Count == 0 && string.IsNullOrEmpty(pageFallbackKey)) return;
 
             Task.Run(async () =>
             {
-                var bitmap = await FetchCircularBitmapAsync(context, cacheKey, candidates, pageUrls, originFallbackKey).ConfigureAwait(false);
+                var bitmap = await FetchCircularBitmapAsync(context, cacheKey, candidates, pageUrls, fallbackCandidates, pageFallbackKey).ConfigureAwait(false);
                 if (bitmap != null)
                 {
                     imageView.Post(() =>
@@ -345,19 +356,19 @@ namespace nokandro
         public static async Task<Bitmap?> FetchIconBitmapAsync(Context context, string? url)
         {
             if (string.IsNullOrWhiteSpace(url)) return null;
-            var (candidates, pageUrls) = ResolveCandidatesAndPages(null, null, null, url);
-            var originFallbackKey = BuildOriginCacheKey(url);
-            if (candidates.Count == 0 && pageUrls.Count == 0 && string.IsNullOrEmpty(originFallbackKey)) return null;
+            var (candidates, pageUrls, fallbackCandidates) = ResolveCandidatesAndPages(null, null, null, url);
+            var pageFallbackKey = BuildPageCacheKey(url);
+            if (candidates.Count == 0 && pageUrls.Count == 0 && fallbackCandidates.Count == 0 && string.IsNullOrEmpty(pageFallbackKey)) return null;
 
             var cacheKey = ComputeHash($"|url|{url.Trim()}");
             if (MemoryCache.TryGetValue(cacheKey, out var cached) && cached != null && !cached.IsRecycled)
                 return cached;
 
-            return await FetchCircularBitmapAsync(context, cacheKey, candidates, pageUrls, originFallbackKey).ConfigureAwait(false);
+            return await FetchCircularBitmapAsync(context, cacheKey, candidates, pageUrls, fallbackCandidates, pageFallbackKey).ConfigureAwait(false);
         }
 
         /// <summary>
-        /// Caches a favicon bitmap received from WebChromeClient.OnReceivedIcon under the page origin key.
+        /// Caches a favicon bitmap received from WebChromeClient.OnReceivedIcon under the page directory key.
         /// </summary>
         public static void CacheWebViewIcon(Context context, string? url, Bitmap? rawBitmap)
         {
@@ -366,8 +377,8 @@ namespace nokandro
                 if (rawBitmap == null || rawBitmap.IsRecycled || rawBitmap.Width < 24 || rawBitmap.Height < 24)
                     return;
 
-                var originKey = BuildOriginCacheKey(url);
-                if (string.IsNullOrEmpty(originKey))
+                var pageKey = BuildPageCacheKey(url);
+                if (string.IsNullOrEmpty(pageKey))
                     return;
 
                 // Crop immediately before WebView can recycle rawBitmap
@@ -375,10 +386,10 @@ namespace nokandro
                 if (circular == null)
                     return;
 
-                MemoryCache[originKey] = circular;
+                MemoryCache[pageKey] = circular;
 
-                var cacheDir = System.IO.Path.Combine(context.CacheDir?.AbsolutePath ?? "", "client_icons");
-                var filePath = System.IO.Path.Combine(cacheDir, $"{originKey}.png");
+                var cacheDir = System.IO.Path.Combine(context.CacheDir?.AbsolutePath ?? "", "client_icons_v2");
+                var filePath = System.IO.Path.Combine(cacheDir, $"{pageKey}.png");
                 Task.Run(() =>
                 {
                     try
@@ -393,7 +404,10 @@ namespace nokandro
             catch { }
         }
 
-        private static string? BuildOriginCacheKey(string? url)
+        // Icons are scoped to a directory, not an origin: /app/ and
+        // /games/diauro/ on one host have different icons and must not
+        // overwrite each other's cached favicon.
+        private static string? BuildPageCacheKey(string? url)
         {
             if (string.IsNullOrWhiteSpace(url)) return null;
             if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)) return null;
@@ -406,15 +420,18 @@ namespace nokandro
 
             var scheme = uri.Scheme.ToLowerInvariant();
             var portPart = uri.IsDefaultPort ? "" : $":{uri.Port}";
-            return ComputeHash($"origin|{scheme}://{host}{portPart}");
+            var path = uri.AbsolutePath;
+            var idx = path.LastIndexOf('/');
+            var dir = idx >= 0 ? path[..(idx + 1)] : "/";
+            return ComputeHash($"page|{scheme}://{host}{portPart}{dir}");
         }
 
-        private static async Task<Bitmap?> FetchCircularBitmapAsync(Context context, string cacheKey, List<string> candidates, List<string>? pageUrls = null, string? originFallbackKey = null)
+        private static async Task<Bitmap?> FetchCircularBitmapAsync(Context context, string cacheKey, List<string> candidates, List<string>? pageUrls = null, List<string>? fallbackCandidates = null, string? pageFallbackKey = null)
         {
             try
             {
                 // 1. Try disk cache
-                var cacheDir = System.IO.Path.Combine(context.CacheDir?.AbsolutePath ?? "", "client_icons");
+                var cacheDir = System.IO.Path.Combine(context.CacheDir?.AbsolutePath ?? "", "client_icons_v2");
                 System.IO.Directory.CreateDirectory(cacheDir);
 
                 var filePath = System.IO.Path.Combine(cacheDir, $"{cacheKey}.png");
@@ -439,15 +456,25 @@ namespace nokandro
                     }
                 }
 
-                // 4. Fallback to favicon previously captured from WebView OnReceivedIcon for this origin
-                if (!string.IsNullOrEmpty(originFallbackKey))
+                // 4. Domain-root fallbacks, only after page-specific discovery
+                if (fallbackCandidates != null)
                 {
-                    if (MemoryCache.TryGetValue(originFallbackKey, out var originMem) && originMem != null && !originMem.IsRecycled)
-                        return originMem;
+                    foreach (var url in fallbackCandidates)
+                    {
+                        var bmp = await TryDownloadAndCropAsync(url, filePath, cacheKey).ConfigureAwait(false);
+                        if (bmp != null) return bmp;
+                    }
+                }
 
-                    var originPath = System.IO.Path.Combine(cacheDir, $"{originFallbackKey}.png");
-                    var originDisk = TryLoadDiskBitmap(originPath, originFallbackKey);
-                    if (originDisk != null) return originDisk;
+                // 5. Fallback to favicon previously captured from WebView OnReceivedIcon for this page directory
+                if (!string.IsNullOrEmpty(pageFallbackKey))
+                {
+                    if (MemoryCache.TryGetValue(pageFallbackKey, out var pageMem) && pageMem != null && !pageMem.IsRecycled)
+                        return pageMem;
+
+                    var pagePath = System.IO.Path.Combine(cacheDir, $"{pageFallbackKey}.png");
+                    var pageDisk = TryLoadDiskBitmap(pagePath, pageFallbackKey);
+                    if (pageDisk != null) return pageDisk;
                 }
             }
             catch { }
@@ -475,6 +502,29 @@ namespace nokandro
         {
             try
             {
+                if (url.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var comma = url.IndexOf(',');
+                    if (comma < 0 || !url[..comma].Contains(";base64", StringComparison.OrdinalIgnoreCase))
+                        return null;
+                    var dataBytes = Convert.FromBase64String(url[(comma + 1)..]);
+                    var dataBitmap = await BitmapFactory.DecodeByteArrayAsync(dataBytes, 0, dataBytes.Length).ConfigureAwait(false);
+                    if (dataBitmap == null) return null;
+                    var dataCircular = CreateCircularBitmap(dataBitmap, 100);
+                    dataBitmap.Recycle();
+                    if (dataCircular != null)
+                    {
+                        try
+                        {
+                            using var fs = System.IO.File.OpenWrite(filePath);
+                            dataCircular.Compress(Bitmap.CompressFormat.Png, 100, fs);
+                        }
+                        catch { }
+                        MemoryCache[cacheKey] = dataCircular;
+                    }
+                    return dataCircular;
+                }
+
                 using var response = await HttpClient.GetAsync(url).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode) return null;
 
@@ -557,6 +607,7 @@ namespace nokandro
                     if (totalRead == 0) continue;
                     var html = Encoding.UTF8.GetString(buffer, 0, totalRead);
                     var baseUri = response.RequestMessage?.RequestUri ?? new Uri(pageUrl);
+                    string? manifestUrl = null;
 
                     foreach (Match tagMatch in LinkTagRegex.Matches(html))
                     {
@@ -586,13 +637,32 @@ namespace nokandro
                             t.Equals("apple-touch-icon", StringComparison.OrdinalIgnoreCase) ||
                             t.Equals("apple-touch-icon-precomposed", StringComparison.OrdinalIgnoreCase));
                         bool isIcon = relTokens.Any(t => t.Equals("icon", StringComparison.OrdinalIgnoreCase));
+                        bool isManifest = relTokens.Any(t => t.Equals("manifest", StringComparison.OrdinalIgnoreCase));
+
+                        href = href.Trim();
+                        if (isManifest)
+                        {
+                            if (Uri.TryCreate(baseUri, href, out var manifestUri)
+                                && (manifestUri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)
+                                    || manifestUri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
+                                manifestUrl = manifestUri.ToString();
+                            continue;
+                        }
 
                         if (!isAppleTouch && !isIcon)
                             continue;
 
-                        href = href.Trim();
                         if (href.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            // Inline PNG icons are the only icon some subpath
+                            // apps ship; keep them instead of falling back to
+                            // the host site's icon.
+                            if (href.StartsWith("data:image/png", StringComparison.OrdinalIgnoreCase)
+                                || href.StartsWith("data:image/jpeg", StringComparison.OrdinalIgnoreCase)
+                                || href.StartsWith("data:image/webp", StringComparison.OrdinalIgnoreCase))
+                                discovered.Add((href, isAppleTouch ? 0 : 2, ParseMaxIconSize(sizes)));
                             continue;
+                        }
 
                         if (!string.IsNullOrEmpty(type) && type.Contains("svg", StringComparison.OrdinalIgnoreCase))
                             continue;
@@ -607,9 +677,15 @@ namespace nokandro
                         if (resolved.AbsolutePath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
                             continue;
 
-                        int priority = isAppleTouch ? 0 : 1;
+                        int priority = isAppleTouch ? 0 : 2;
                         int size = ParseMaxIconSize(sizes);
                         discovered.Add((resolved.ToString(), priority, size));
+                    }
+
+                    if (!string.IsNullOrEmpty(manifestUrl))
+                    {
+                        foreach (var manifestIcon in await DiscoverManifestIconCandidatesAsync(manifestUrl).ConfigureAwait(false))
+                            discovered.Add(manifestIcon);
                     }
 
                     if (discovered.Count > 0)
@@ -626,6 +702,48 @@ namespace nokandro
                     ordered.Add(item.Url);
             }
             return ordered;
+        }
+
+        private static async Task<List<(string Url, int Priority, int Size)>> DiscoverManifestIconCandidatesAsync(string manifestUrl)
+        {
+            var result = new List<(string Url, int Priority, int Size)>();
+            try
+            {
+                using var response = await HttpClient.GetAsync(manifestUrl).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode) return result;
+                var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(json);
+                if (!doc.RootElement.TryGetProperty("icons", out var icons)
+                    || icons.ValueKind != JsonValueKind.Array)
+                    return result;
+
+                var baseUri = response.RequestMessage?.RequestUri ?? new Uri(manifestUrl);
+                foreach (var icon in icons.EnumerateArray())
+                {
+                    if (!icon.TryGetProperty("src", out var srcProp)
+                        || srcProp.ValueKind != JsonValueKind.String)
+                        continue;
+                    var src = srcProp.GetString();
+                    if (string.IsNullOrWhiteSpace(src)) continue;
+                    if (icon.TryGetProperty("type", out var typeProp)
+                        && typeProp.ValueKind == JsonValueKind.String
+                        && (typeProp.GetString()?.Contains("svg", StringComparison.OrdinalIgnoreCase) == true))
+                        continue;
+                    if (!Uri.TryCreate(baseUri, src.Trim(), out var resolved)) continue;
+                    if (!resolved.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)
+                        && !resolved.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (resolved.AbsolutePath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var size = icon.TryGetProperty("sizes", out var sizesProp)
+                        && sizesProp.ValueKind == JsonValueKind.String
+                        ? ParseMaxIconSize(sizesProp.GetString())
+                        : 0;
+                    result.Add((resolved.ToString(), 1, size));
+                }
+            }
+            catch { }
+            return result;
         }
 
         private static int ParseMaxIconSize(string? sizes)

@@ -78,6 +78,7 @@ namespace nokandro
             public string? CurrentTitle { get; set; }
             public bool IsLoading { get; set; }
             public bool IsStandalone { get; set; }
+            public string? StandaloneLaunchUrl { get; set; }
             public bool IsShowingHome { get; set; } = true;
             public bool IsDesktopMode { get; set; }
             public int LastProgress { get; set; }
@@ -147,7 +148,8 @@ namespace nokandro
             {
                 if (!restored)
                 {
-                    var initialTab = CreateTab(select: true, isStandalone: isStandalone);
+                    var initialTab = CreateTab(select: true, isStandalone: isStandalone,
+                        standaloneLaunchUrl: isStandalone ? initialUrl : null);
                     NavigateInTab(initialTab, initialUrl);
                 }
                 else
@@ -180,6 +182,7 @@ namespace nokandro
                         CurrentTitle = isHome ? null : saved.Title,
                         IsShowingHome = isHome,
                         IsStandalone = saved.IsStandalone,
+                        StandaloneLaunchUrl = saved.StandaloneLaunchUrl,
                         IsDesktopMode = saved.IsDesktopMode
                     };
                     _tabs.Add(tab);
@@ -219,6 +222,7 @@ namespace nokandro
                         Title = t.IsShowingHome ? null : t.CurrentTitle,
                         IsShowingHome = t.IsShowingHome || string.IsNullOrWhiteSpace(t.CurrentUrl),
                         IsStandalone = t.IsStandalone,
+                        StandaloneLaunchUrl = t.StandaloneLaunchUrl,
                         IsDesktopMode = t.IsDesktopMode
                     }).ToList()
                 };
@@ -247,15 +251,18 @@ namespace nokandro
         private void OpenIntentUrl(string url, bool isStandalone)
         {
             var normUrl = BrowserBookmarkStore.NormalizeUrlForMatch(url);
-            var origin = Nip07PermissionStore.NormalizeOrigin(url);
 
             var existingIndex = _tabs.FindIndex(t =>
             {
                 if (t.IsShowingHome || string.IsNullOrEmpty(t.CurrentUrl)) return false;
                 if (string.Equals(BrowserBookmarkStore.NormalizeUrlForMatch(t.CurrentUrl), normUrl, StringComparison.OrdinalIgnoreCase))
                     return true;
-                if (isStandalone && origin != null)
-                    return string.Equals(Nip07PermissionStore.NormalizeOrigin(t.CurrentUrl), origin, StringComparison.OrdinalIgnoreCase);
+                // A standalone (home-screen shortcut) tab is reused only for the
+                // exact URL it was launched with. Matching by origin alone would
+                // swallow shortcuts to other apps on the same host (e.g. a
+                // /games/diauro/ shortcut landing on an open nokakoi tab).
+                if (isStandalone && t.IsStandalone && !string.IsNullOrEmpty(t.StandaloneLaunchUrl))
+                    return string.Equals(BrowserBookmarkStore.NormalizeUrlForMatch(t.StandaloneLaunchUrl), normUrl, StringComparison.OrdinalIgnoreCase);
                 return false;
             });
 
@@ -268,6 +275,7 @@ namespace nokandro
             if (ActiveTab is { IsShowingHome: true } active)
             {
                 active.IsStandalone = isStandalone;
+                active.StandaloneLaunchUrl = isStandalone ? url : null;
                 NavigateInTab(active, url);
                 return;
             }
@@ -455,7 +463,7 @@ namespace nokandro
             return webView;
         }
 
-        private BrowserTab CreateTab(bool select = true, bool isStandalone = false, int? openerTabId = null)
+        private BrowserTab CreateTab(bool select = true, bool isStandalone = false, int? openerTabId = null, string? standaloneLaunchUrl = null)
         {
             if (_tabs.Count >= MaxTabs)
                 MakeRoomForNewTab();
@@ -463,6 +471,7 @@ namespace nokandro
             var tab = new BrowserTab(_nextTabId++)
             {
                 IsStandalone = isStandalone,
+                StandaloneLaunchUrl = standaloneLaunchUrl,
                 IsShowingHome = true,
                 LastAccessedSeq = ++_accessSeq,
                 OpenerTabId = openerTabId
@@ -569,7 +578,8 @@ namespace nokandro
 
         private void OpenUrlInNewTab(string url, bool isStandalone = false, int? openerTabId = null)
         {
-            var tab = CreateTab(select: true, isStandalone: isStandalone, openerTabId: openerTabId);
+            var tab = CreateTab(select: true, isStandalone: isStandalone, openerTabId: openerTabId,
+                standaloneLaunchUrl: isStandalone ? url : null);
             NavigateInTab(tab, url);
         }
 
@@ -1027,7 +1037,7 @@ namespace nokandro
                         }
 
                         var item = bookmarks[i];
-                        var tile = CreateBookmarkTile(item, density);
+                        var tile = CreateBookmarkTile(item, density, i, bookmarks);
                         var lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
                         if (i % columns > 0) lp.LeftMargin = (int)(6 * density);
                         tile.LayoutParameters = lp;
@@ -1064,7 +1074,7 @@ namespace nokandro
             }
         }
 
-        private View CreateBookmarkTile(BrowserBookmarkStore.BookmarkItem item, float density)
+        private View CreateBookmarkTile(BrowserBookmarkStore.BookmarkItem item, float density, int index, List<BrowserBookmarkStore.BookmarkItem> bookmarks)
         {
             var tile = new LinearLayout(this)
             {
@@ -1123,24 +1133,34 @@ namespace nokandro
 
             tile.Click += (s, e) =>
             {
+                if (ConsumeDragClick(tile)) return;
                 var tab = ActiveTab ?? CreateTab(select: true);
                 NavigateInTab(tab, item.Url);
             };
-            tile.LongClick += (s, e) =>
-            {
-                var dlg = DialogHelper.CreateBuilder(this)
-                    .SetTitle(item.Title)
-                    .SetMessage($"Remove bookmark?\n{item.Url}")
-                    .SetPositiveButton("Remove", (_, _) =>
-                    {
-                        BrowserBookmarkStore.RemoveBookmark(this, item.Url);
-                        RefreshHomeContent();
-                    })
-                    .SetNegativeButton("Cancel", (_, _) => { })
-                    .Create();
-                dlg.Show();
-                DialogHelper.ApplyThemeColors(dlg, this);
-            };
+            EnableBookmarkTileDrag(tile, index, bookmarks.Count,
+                onDropIndex: target =>
+                {
+                    var movedItem = bookmarks[index];
+                    bookmarks.RemoveAt(index);
+                    bookmarks.Insert(target, movedItem);
+                    BrowserBookmarkStore.SaveBookmarkOrder(this, bookmarks);
+                    RefreshHomeContent();
+                },
+                onLongPressNoMove: () =>
+                {
+                    var dlg = DialogHelper.CreateBuilder(this)
+                        .SetTitle(item.Title)
+                        .SetMessage($"Remove bookmark?\n{item.Url}")
+                        .SetPositiveButton("Remove", (_, _) =>
+                        {
+                            BrowserBookmarkStore.RemoveBookmark(this, item.Url);
+                            RefreshHomeContent();
+                        })
+                        .SetNegativeButton("Cancel", (_, _) => { })
+                        .Create();
+                    dlg.Show();
+                    DialogHelper.ApplyThemeColors(dlg, this);
+                });
 
             return tile;
         }
@@ -1237,6 +1257,365 @@ namespace nokandro
                 NavigateInTab(tab, item.Url);
             };
             return row;
+        }
+
+
+        // Long-press drag reorder for the manually built vertical lists
+        // (tabs sheet, bookmarks sheet). Rows swap live as the dragged row's
+        // centre crosses a neighbour; onMove keeps the backing data in sync
+        // and onDrop persists + rebuilds once the finger lifts.
+        private readonly Dictionary<View, long> _dragClickSuppress = new();
+
+        private static void DisallowParentIntercept(View view, bool disallow)
+        {
+            var parent = view.Parent;
+            while (parent != null)
+            {
+                parent.RequestDisallowInterceptTouchEvent(disallow);
+                parent = (parent as View)?.Parent;
+            }
+        }
+
+        private bool ConsumeDragClick(View view)
+        {
+            if (_dragClickSuppress.TryGetValue(view, out var at))
+            {
+                _dragClickSuppress.Remove(view);
+                return System.Environment.TickCount64 - at < 600;
+            }
+            return false;
+        }
+
+        private void EnableVerticalDragReorder(
+            View row,
+            LinearLayout container,
+            Action<int, int> onMove,
+            Action onDrop)
+        {
+            var density = Resources?.DisplayMetrics?.Density ?? 1f;
+            var dragging = false;
+            var moved = false;
+            var downRawY = 0f;
+            var startRawY = 0f;
+            var startIndex = -1;
+            var currentIndex = -1;
+            // Neighbours shifted out of the way visually. The dragged row is
+            // NOT reparented during the gesture: RemoveView/AddView on the
+            // touched view cancels the touch stream, which froze the drag
+            // after the first swap. Container order is committed on drop.
+            var shifted = new List<View>();
+            // Visual order during the gesture; container children stay put
+            // until drop, so neighbour lookup must go through this list.
+            var order = new List<View>();
+
+            static int RowPitch(View view)
+            {
+                var lp = view.LayoutParameters as ViewGroup.MarginLayoutParams;
+                return view.Height + (lp?.TopMargin ?? 0) + (lp?.BottomMargin ?? 0);
+            }
+
+            row.LongClick += (s, e) =>
+            {
+                dragging = true;
+                moved = false;
+                startRawY = downRawY;
+                startIndex = container.IndexOfChild(row);
+                currentIndex = startIndex;
+                shifted.Clear();
+                order.Clear();
+                for (var i = 0; i < container.ChildCount; i++)
+                {
+                    var child = container.GetChildAt(i);
+                    if (child != null) order.Add(child);
+                }
+                e.Handled = true;
+                DisallowParentIntercept(row, true);
+                row.PerformHapticFeedback(FeedbackConstants.LongPress);
+                row.Alpha = 0.92f;
+                row.ScaleX = 1.02f;
+                row.ScaleY = 1.02f;
+                row.TranslationZ = 12f * density;
+            };
+
+            row.Touch += (s, e) =>
+            {
+                var ev = e.Event;
+                if (ev == null)
+                {
+                    e.Handled = false;
+                    return;
+                }
+
+                switch (ev.ActionMasked)
+                {
+                    case MotionEventActions.Down:
+                        downRawY = ev.RawY;
+                        e.Handled = false;
+                        break;
+                    case MotionEventActions.Move:
+                        if (!dragging)
+                        {
+                            e.Handled = false;
+                            break;
+                        }
+                        // Re-assert every move: the sheet/scroll parents can
+                        // clear the flag while trying to intercept.
+                        DisallowParentIntercept(row, true);
+                        var dy = ev.RawY - startRawY;
+                        while (currentIndex >= 0 && currentIndex < order.Count - 1)
+                        {
+                            var next = order[currentIndex + 1];
+                            if (next == null) break;
+                            var pitch = RowPitch(next);
+                            if (pitch <= 0 || dy <= pitch / 2f) break;
+                            next.TranslationY -= RowPitch(row);
+                            shifted.Add(next);
+                            order[currentIndex + 1] = row;
+                            order[currentIndex] = next;
+                            onMove(currentIndex, currentIndex + 1);
+                            moved = true;
+                            startRawY += pitch;
+                            dy = ev.RawY - startRawY;
+                            currentIndex++;
+                        }
+                        while (currentIndex > 0)
+                        {
+                            var prev = order[currentIndex - 1];
+                            if (prev == null) break;
+                            var pitch = RowPitch(prev);
+                            if (pitch <= 0 || dy >= -pitch / 2f) break;
+                            prev.TranslationY += RowPitch(row);
+                            shifted.Add(prev);
+                            order[currentIndex - 1] = row;
+                            order[currentIndex] = prev;
+                            onMove(currentIndex, currentIndex - 1);
+                            moved = true;
+                            startRawY -= pitch;
+                            dy = ev.RawY - startRawY;
+                            currentIndex--;
+                        }
+                        // Total delta: dy alone resets at every swap and
+                        // would snap the row back to its layout position.
+                        row.TranslationY = ev.RawY - downRawY;
+                        e.Handled = true;
+                        break;
+                    case MotionEventActions.Up:
+                    case MotionEventActions.Cancel:
+                        if (!dragging)
+                        {
+                            e.Handled = false;
+                            break;
+                        }
+                        dragging = false;
+                        foreach (var view in shifted)
+                            view.TranslationY = 0f;
+                        shifted.Clear();
+                        row.TranslationY = 0f;
+                        row.Alpha = 1f;
+                        row.ScaleX = 1f;
+                        row.ScaleY = 1f;
+                        row.TranslationZ = 0f;
+                        DisallowParentIntercept(row, false);
+                        if (moved && currentIndex >= 0 && currentIndex != startIndex)
+                        {
+                            container.RemoveView(row);
+                            container.AddView(row, currentIndex);
+                        }
+                        if (moved)
+                        {
+                            _dragClickSuppress[row] = System.Environment.TickCount64;
+                            onDrop();
+                        }
+                        e.Handled = true;
+                        break;
+                    default:
+                        e.Handled = dragging;
+                        break;
+                }
+            };
+        }
+
+        // Long-press drag for the home bookmark tile grid: the tile follows
+        // the finger and drops into the cell under its centre. A long-press
+        // released without moving keeps the old behaviour (remove dialog).
+        private void EnableBookmarkTileDrag(
+            View tile,
+            int index,
+            int count,
+            Action<int> onDropIndex,
+            Action onLongPressNoMove)
+        {
+            var density = Resources?.DisplayMetrics?.Density ?? 1f;
+            var dragging = false;
+            var moved = false;
+            var downRawX = 0f;
+            var downRawY = 0f;
+            var threshold = 12f * density;
+            var target = index;
+            var startCenterX = 0f;
+            var startCenterY = 0f;
+            var tiles = new List<View>();
+            var unclipped = new List<ViewGroup>();
+
+            float CellWidth() => _bookmarksGrid != null && _bookmarksGrid.Width > 0
+                ? _bookmarksGrid.Width / 4f
+                : tile.Width;
+            float RowPitch() => tile.Height + 10f * density;
+
+            // Shift the tiles between the start and target cells by one cell
+            // so the candidate slot visibly opens under the dragged tile.
+            void UpdateGap()
+            {
+                var cellW = CellWidth();
+                var pitch = RowPitch();
+                for (var i = 0; i < tiles.Count; i++)
+                {
+                    var t = tiles[i];
+                    if (t == tile) continue;
+                    var shiftTo = i;
+                    if (target > index && i > index && i <= target) shiftTo = i - 1;
+                    else if (target < index && i >= target && i < index) shiftTo = i + 1;
+                    t.TranslationX = (shiftTo % 4 - i % 4) * cellW;
+                    t.TranslationY = (shiftTo / 4 - i / 4) * pitch;
+                }
+            }
+
+            tile.LongClick += (s, e) =>
+            {
+                dragging = true;
+                moved = false;
+                target = index;
+                tiles.Clear();
+                if (_bookmarksGrid != null)
+                {
+                    for (var r = 0; r < _bookmarksGrid.ChildCount && tiles.Count < count; r++)
+                    {
+                        if (_bookmarksGrid.GetChildAt(r) is not LinearLayout rowLayout) continue;
+                        for (var c = 0; c < rowLayout.ChildCount && tiles.Count < count; c++)
+                        {
+                            var child = rowLayout.GetChildAt(c);
+                            if (child != null) tiles.Add(child);
+                        }
+                    }
+                    var tileLoc = new int[2];
+                    var gridLoc = new int[2];
+                    tile.GetLocationOnScreen(tileLoc);
+                    _bookmarksGrid.GetLocationOnScreen(gridLoc);
+                    startCenterX = tileLoc[0] - gridLoc[0] + tile.Width / 2f;
+                    startCenterY = tileLoc[1] - gridLoc[1] + tile.Height / 2f;
+                }
+                // Tiles shifted across a row boundary are clipped by their
+                // row layout (clipChildren defaults to true) and vanish
+                // until drop. Unclip the ancestor chain for the gesture.
+                unclipped.Clear();
+                var ancestor = tile.Parent;
+                while (ancestor is ViewGroup group)
+                {
+                    if (group.ClipChildren)
+                    {
+                        group.SetClipChildren(false);
+                        unclipped.Add(group);
+                    }
+                    ancestor = group.Parent;
+                }
+                e.Handled = true;
+                DisallowParentIntercept(tile, true);
+                tile.PerformHapticFeedback(FeedbackConstants.LongPress);
+                tile.Alpha = 0.92f;
+                tile.ScaleX = 1.05f;
+                tile.ScaleY = 1.05f;
+                tile.TranslationZ = 12f * density;
+            };
+
+            tile.Touch += (s, e) =>
+            {
+                var ev = e.Event;
+                if (ev == null)
+                {
+                    e.Handled = false;
+                    return;
+                }
+
+                switch (ev.ActionMasked)
+                {
+                    case MotionEventActions.Down:
+                        downRawX = ev.RawX;
+                        downRawY = ev.RawY;
+                        e.Handled = false;
+                        break;
+                    case MotionEventActions.Move:
+                        if (!dragging)
+                        {
+                            e.Handled = false;
+                            break;
+                        }
+                        DisallowParentIntercept(tile, true);
+                        var dx = ev.RawX - downRawX;
+                        var dy = ev.RawY - downRawY;
+                        if (Math.Abs(dx) > threshold || Math.Abs(dy) > threshold)
+                            moved = true;
+                        tile.TranslationX = dx;
+                        tile.TranslationY = dy;
+                        if (moved && _bookmarksGrid != null && _bookmarksGrid.Width > 0)
+                        {
+                            // Centre = start centre + finger delta. (Reading
+                            // the live screen location and adding the
+                            // translation again double-counted the offset,
+                            // throwing the target to the first/last cell.)
+                            var centerX = startCenterX + dx;
+                            var centerY = startCenterY + dy;
+                            var col = Math.Clamp((int)(centerX / CellWidth()), 0, 3);
+                            var rowIdx = Math.Max(0, (int)(centerY / RowPitch()));
+                            var newTarget = Math.Clamp(rowIdx * 4 + col, 0, count - 1);
+                            if (newTarget != target)
+                            {
+                                target = newTarget;
+                                UpdateGap();
+                            }
+                        }
+                        e.Handled = true;
+                        break;
+                    case MotionEventActions.Up:
+                    case MotionEventActions.Cancel:
+                        if (!dragging)
+                        {
+                            e.Handled = false;
+                            break;
+                        }
+                        dragging = false;
+                        foreach (var t in tiles)
+                        {
+                            t.TranslationX = 0f;
+                            t.TranslationY = 0f;
+                        }
+                        tiles.Clear();
+                        foreach (var group in unclipped)
+                            group.SetClipChildren(true);
+                        unclipped.Clear();
+                        tile.TranslationX = 0f;
+                        tile.TranslationY = 0f;
+                        tile.Alpha = 1f;
+                        tile.ScaleX = 1f;
+                        tile.ScaleY = 1f;
+                        tile.TranslationZ = 0f;
+                        DisallowParentIntercept(tile, false);
+                        if (moved)
+                        {
+                            _dragClickSuppress[tile] = System.Environment.TickCount64;
+                            if (target != index)
+                                onDropIndex(target);
+                        }
+                        else
+                        {
+                            onLongPressNoMove();
+                        }
+                        e.Handled = true;
+                        break;
+                    default:
+                        e.Handled = dragging;
+                        break;
+                }
+            };
         }
 
         private void ShowTabsBottomSheet()
@@ -1403,9 +1782,32 @@ namespace nokandro
 
                     row.Click += (s, e) =>
                     {
+                        if (ConsumeDragClick(row)) return;
                         sheet.Dismiss();
                         SwitchToTab(tabIndex);
                     };
+
+                    if (_tabs.Count > 1)
+                    {
+                        EnableVerticalDragReorder(row, container,
+                            onMove: (from, to) =>
+                            {
+                                var movedTab = _tabs[from];
+                                _tabs.RemoveAt(from);
+                                _tabs.Insert(to, movedTab);
+                                if (_activeTabIndex == from)
+                                    _activeTabIndex = to;
+                                else if (from < _activeTabIndex && to >= _activeTabIndex)
+                                    _activeTabIndex--;
+                                else if (from > _activeTabIndex && to <= _activeTabIndex)
+                                    _activeTabIndex++;
+                            },
+                            onDrop: () =>
+                            {
+                                SaveTabSession();
+                                Populate();
+                            });
+                    }
 
                     container.AddView(row);
                 }
@@ -1498,6 +1900,22 @@ namespace nokandro
                             if (ActiveTab?.IsShowingHome == true) RefreshHomeContent();
                             Populate();
                         });
+                    if (bookmarks.Count > 1)
+                    {
+                        EnableVerticalDragReorder(rowView, container,
+                            onMove: (from, to) =>
+                            {
+                                var movedItem = bookmarks[from];
+                                bookmarks.RemoveAt(from);
+                                bookmarks.Insert(to, movedItem);
+                            },
+                            onDrop: () =>
+                            {
+                                BrowserBookmarkStore.SaveBookmarkOrder(this, bookmarks);
+                                if (ActiveTab?.IsShowingHome == true) RefreshHomeContent();
+                                Populate();
+                            });
+                    }
                     container.AddView(rowView);
                 }
 
@@ -1696,7 +2114,11 @@ namespace nokandro
             removeBtn.Click += (s, e) => onRemove();
             row.AddView(removeBtn);
 
-            row.Click += (s, e) => onOpen();
+            row.Click += (s, e) =>
+            {
+                if (ConsumeDragClick(row)) return;
+                onOpen();
+            };
             return row;
         }
 
@@ -2849,10 +3271,27 @@ namespace nokandro
                 return true;
             }
 
+            // Icons are scoped to a directory: /app/ and /games/diauro/ on the
+            // same host have different icons, while SPA routes under one
+            // directory share theirs.
+            internal static string IconScope(string? url)
+            {
+                if (string.IsNullOrEmpty(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+                    return "";
+                var path = uri.AbsolutePath;
+                var idx = path.LastIndexOf('/');
+                var dir = idx >= 0 ? path[..(idx + 1)] : "/";
+                return $"{uri.Scheme}://{uri.Host}{dir}";
+            }
+
             public override void OnPageStarted(WebView? view, string? url, Bitmap? favicon)
             {
                 base.OnPageStarted(view, url, favicon);
                 _tab.IsLoading = true;
+                if (favicon != null && !favicon.IsRecycled)
+                    _tab.CurrentFavicon = favicon;
+                else if (!string.Equals(IconScope(_tab.CurrentUrl), IconScope(url), StringComparison.OrdinalIgnoreCase))
+                    _tab.CurrentFavicon = null;
                 _tab.CurrentUrl = url;
                 _tab.Bridge?.InjectFallbackIfNeeded();
 
@@ -2949,8 +3388,13 @@ namespace nokandro
                 base.OnReceivedIcon(view, icon);
                 if (icon != null && !icon.IsRecycled)
                 {
+                    var iconUrl = view?.Url ?? _tab.CurrentUrl;
+                    // Drop a late icon for a page the tab has already left.
+                    if (!string.IsNullOrEmpty(_tab.CurrentUrl)
+                        && !string.Equals(BrowserWebViewClient.IconScope(iconUrl), BrowserWebViewClient.IconScope(_tab.CurrentUrl), StringComparison.OrdinalIgnoreCase))
+                        return;
                     _tab.CurrentFavicon = icon;
-                    ClientIconLoader.CacheWebViewIcon(_activity, view?.Url ?? _tab.CurrentUrl, icon);
+                    ClientIconLoader.CacheWebViewIcon(_activity, iconUrl, icon);
                 }
             }
 

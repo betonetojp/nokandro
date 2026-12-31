@@ -40,6 +40,7 @@ namespace nokandro
             public string? Title { get; set; }
             public bool IsShowingHome { get; set; } = true;
             public bool IsStandalone { get; set; }
+            public string? StandaloneLaunchUrl { get; set; }
             public bool IsDesktopMode { get; set; }
         }
 
@@ -255,6 +256,9 @@ namespace nokandro
             }
             catch { }
         }
+
+        public static void SaveBookmarkOrder(Context context, List<BookmarkItem> list)
+            => SaveBookmarks(context, list);
 
         private static void SaveBookmarks(Context context, List<BookmarkItem> list)
         {
